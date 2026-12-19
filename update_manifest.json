@@ -1,0 +1,78 @@
+{
+  "app": "Abid Grow More CineForge",
+  "version": "2.0.1",
+  "notes": "v2.0.1: GitHub repo se seedha auto-update (Release ki zaroorat nahi), repo pehle se set hai (craftpro185-coder/abid-grow-more-cineforge), avatar GitHub clone par khud ban jata hai, .gitignore shamil. Aap ki videos, API keys aur avatar mehfooz rahenge.",
+  "include_avatar": false,
+  "files": [
+    {
+      "path": "app.py",
+      "sha256": "65a49ffc3ff579e3a46a1b8e1a165d2ec0b9d0999357e0b1cccda8a6e164d9dc",
+      "size": 32814
+    },
+    {
+      "path": "cineforge.py",
+      "sha256": "6414c5b82f599072401ca6d1c5a866b79599e2366778319b0783a1f7f75b2b2b",
+      "size": 84545
+    },
+    {
+      "path": "updater.py",
+      "sha256": "df64c36d58369a8f71fcae629a20323bcd17f0aa467aadcf82bf2a9f96b8be9e",
+      "size": 19956
+    },
+    {
+      "path": "make_update.py",
+      "sha256": "f671d0bb4e7402843c75da8427eb018be704b11980fb6bfcb1d697700f960687",
+      "size": 4027
+    },
+    {
+      "path": "README.md",
+      "sha256": "c12877050686f09edac79b3b000e9e3bc5c9fead594fed293c7f4156fea189e3",
+      "size": 17335
+    },
+    {
+      "path": "VERSION",
+      "sha256": "fe840f52fb5578d3f77eb497115eb02c6036601c3a53e60df7995c7276baa77a",
+      "size": 6
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "d365acfbd272a92790ef68ef2a4fd7cdb1cfa64953260f98a689c023d0816369",
+      "size": 27
+    },
+    {
+      "path": "start.bat",
+      "sha256": "5bf35febf20b75d463cbfad01be8cce0917da6ba3d7503c9e2700590fb0d6e00",
+      "size": 1207
+    },
+    {
+      "path": "setup.bat",
+      "sha256": "af9fbef2925e21166142d037a7248c5d3dd27b04ad6c3dc1114f25b7aaf5a872",
+      "size": 4201
+    },
+    {
+      "path": "start.sh",
+      "sha256": "eea9f7552a138cc8fbf8d540f5f428c6ef8fb811d3c2146a2b66e383e94121a1",
+      "size": 205
+    },
+    {
+      "path": ".env.example",
+      "sha256": "a34e9ba510bdf241ece04560c6d6db96d476f468b8433592ad3b60b931dd2e5d",
+      "size": 602
+    },
+    {
+      "path": "batch_example.csv",
+      "sha256": "7ec947bc12d622d35b9e996565dc2accfcf367ee1f91aaceb49946260dbe8fa3",
+      "size": 489
+    },
+    {
+      "path": ".gitignore",
+      "sha256": "3a3f37eb502ae108b0012cac21075ed1788604d8826deb31ffa6466c05950eae",
+      "size": 136
+    },
+    {
+      "path": "assets/avatar.png.b64",
+      "sha256": "1d3c979b18019d05011112565a583af918217bc416711ee605b5188d73b49403",
+      "size": 343550
+    }
+  ]
+}

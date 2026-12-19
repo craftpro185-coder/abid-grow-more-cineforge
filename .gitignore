@@ -1,0 +1,9 @@
+# Abid Grow More CineForge — ye cheezein GitHub par kabhi nahi jayengi
+.env
+outputs/
+.venv/
+bin/
+uploads/
+backups/
+__pycache__/
+*.mp4
