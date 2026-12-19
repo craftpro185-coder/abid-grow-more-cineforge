@@ -1,6 +1,46 @@
-# 🎬 Abid Grow More CineForge — HD Video Maker (v2.2.0)
+# Abid Grow More CineForge — Universal HD Video Maker (v3.0.0)
 
 Abid ke liye banaya gaya **free** HD video maker tool.
+
+
+## v3.0 — Universal tool: har qisam ki video
+
+Ab tool sirf teen styles tak mehdood nahi. **Auto** style rakhein to tool
+script parh kar khud style choose kar lega. Styles: News/Politics,
+Bible/Faith, Warning Listicle, Documentary/History, Finance/Business,
+Health, Story/Motivation, General.
+
+**AI brain:** Settings mein apni free **Gemini key** (aistudio.google.com/apikey)
+daal dein to tool script ko samajh kar har scene ka plan banayega — headline,
+konsi picture, chart kab, lower-third naam. Sirf title dein to pehle poori
+script bhi likhega. Groq key bhi chalti hai. Key na ho to rule engine script
+samajhta hai — tool bina key ke bhi poora chalta hai.
+
+**Har scene ki asal picture:** pehle Pexels stock photo (free key:
+pexels.com/api), phir free AI picture (bina key, internet chahiye, har
+picture mein kuch second lagte hain), aakhir mein tool ke illustrated
+panels. Advanced mein picture source badal sakte hain. Pictures cache ho
+jati hain, dobara nahi banti.
+
+**Editing sab kuch:** animated infographics (charts grow, counters count,
+dot grids, donut, map pins, timeline), kinetic headline, lower-third,
+intro/outro avatar sting, subscribe end card, smooth transitions
+(fade/slide/wipe — black dip nahi), SFX (whoosh/pop/ding), VFX (zoom,
+color grade, vignette, grain, particles), background music option,
+captions SRT + burn. Har cheez ka switch Effects row mein hai.
+
+**Sachai wali limits:**
+- Gemini/Pexels free quota har key ki apni hoti hai — team ka har banda
+  apni free key lagaye, ek key 200 channels ke liye kaafi nahi hogi.
+- AI pictures free hain lekin slow hain aur kabhi kabhi fail ho jati hain;
+  tab tool khud illustrated panel laga deta hai, video rukti nahi.
+- Charts sirf asal numbers par bante hain jo script mein hon. Saal (2020)
+  kabhi vote chart nahi banega. Phir bhi publish se pehle facts check
+  karna team ki zimmedari hai.
+- Animation frame-sequence se banti hai, is liye render pehle se thoda
+  zyada waqt lega. Nvidia GPU ho to Advanced mein NVENC on kar dein.
+
+---
 
 ## ⭐ Naya 3-step workflow (v2.2 — team ke liye yehi hai)
 
@@ -8,7 +48,7 @@ Abid ke liye banaya gaya **free** HD video maker tool.
 
 1. **Script dein** — box mein paste karein ya `.txt` file select karein. Title khaali chhor dein to script ki pehli line se khud ban jayega.
 2. **Voiceover dein** — apni audio file (mp3/wav/m4a) drag-drop ya select karein, play karke sun bhi sakte hain. Audio na dein to tool khud voiceover bana dega (English/Spanish/German, male/female).
-3. **Editing style chunein** — Bible / Warning / Politics / General, phir **▶ Video Banao** dabayein.
+3. **Editing style chunein** — Auto rakhein ya apna style chunein, phir **Video Banao** dabayein.
 
 Us ke baad sab automatic hai: visuals, illustrated characters, backgrounds, charts/infographics, captions (SRT + burn option), thumbnail ke 3 variants, aur 1920×1080 HD render. Script se tool khud headline, vote numbers, bare stats, scripture references aur thumbnail ke 3–5 alfaaz nikaal leta hai. Voiceover audio ho to video ki lambai bilkul audio jitni hogi aur scenes/captions script ke alfaaz ke hisaab se audio par align honge (captions takreeban timing par hain — lafz-ba-lafz sync nahi). Reference images sirf Advanced options mein hain, bilkul optional.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Abid Grow More CineForge — HD Video Maker (v2.2.0)
+Abid Grow More CineForge — HD Video Maker (v2.3.0)
 Local web UI. Run:  python app.py            -> http://127.0.0.1:8765
 Demo render:        python app.py --demo     -> short test video, no UI
 """
@@ -75,11 +75,61 @@ def ensure_character_assets(base_dir=None):
 ensure_character_assets()
 
 
+def ensure_panel_assets(base_dir=None):
+    """Scene panels (v2.3): assets/panels/*.jpg.b64 se JPG banao agar
+    missing hon (fresh GitHub clone / auto-update). Mojooda kabhi
+    overwrite nahi hota."""
+    base = Path(base_dir or BASE_DIR)
+    folder = base / "assets" / "panels"
+    if not folder.is_dir():
+        return
+    for encoded in sorted(folder.glob("*.jpg.b64")):
+        jpg = folder / encoded.name[:-4]
+        if jpg.is_file() and jpg.stat().st_size > 0:
+            continue
+        try:
+            jpg.write_bytes(base64.b64decode(
+                "".join(encoded.read_text(encoding="ascii").split())))
+            print(f"[panels] {jpg.name} b64 se bana liya gaya.", flush=True)
+        except Exception as exc:
+            print(f"[panels] {jpg.name} decode nahi ho saka: {exc}",
+                  flush=True)
+
+
+ensure_panel_assets()
+
+
+def ensure_media_assets(base_dir=None):
+    """SFX + music assets: .b64 se binary banao agar missing hon."""
+    base = Path(base_dir or BASE_DIR)
+    for folder in ("sfx", "music"):
+        folder_path = base / "assets" / folder
+        if not folder_path.is_dir():
+            continue
+        for encoded in sorted(folder_path.glob("*.b64")):
+            dest = folder_path / encoded.name[:-4]
+            if dest.is_file() and dest.stat().st_size > 0:
+                continue
+            try:
+                dest.write_bytes(base64.b64decode(
+                    "".join(encoded.read_text(encoding="ascii").split())))
+                print(f"[media] {folder}/{dest.name} b64 se bana liya gaya.",
+                      flush=True)
+            except Exception as exc:
+                print(f"[media] {dest.name} decode nahi ho saka: {exc}",
+                      flush=True)
+
+
+ensure_media_assets()
+
+
 def start_job(kind, payload):
     job_id = uuid.uuid4().hex[:10]
-    JOBS[job_id] = {"status": "running", "log": [], "result": None, "error": None}
+    JOBS[job_id] = {"status": "running", "log": [], "result": None, "error": None, "cancelled": False}
 
     def log(msg):
+        if JOBS[job_id].get("cancelled"):
+            raise RuntimeError("Video cancel kar di gayi hai.")
         JOBS[job_id]["log"].append(str(msg))
         print(f"[{job_id}] {msg}", flush=True)
 
@@ -118,7 +168,7 @@ def start_job(kind, payload):
                         "language": (row.get("language") or "en").strip().lower(),
                         "voice": (row.get("voice") or "male").strip().lower(),
                         "minutes": float(row.get("length") or row.get("minutes") or 10),
-                        "channel": (row.get("channel") or "My Channel").strip(),
+                        "channel": (row.get("channel") or "").strip(),
                         "preset": preset_row,
                         "color": (row.get("color") or "#7c3aed").strip(),
                         "thumb_text": (row.get("thumb_text") or "").strip(),
@@ -194,57 +244,97 @@ HTML = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Abid Grow More CineForge — HD Video Maker</title>
 <style>
-:root{--bg:#0b0b14;--card:#161624;--line:#2a2a40;--txt:#f2f2fa;--mut:#a7a7c2;--acc:#7c3aed;--acc2:#f59e0b}
-*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#3b1d7a55,transparent),var(--bg);color:var(--txt)}
-.wrap{max-width:980px;margin:0 auto;padding:28px 18px 60px}
-h1{font-size:34px;margin:0}h1 span{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
-.sub{color:var(--mut);margin:6px 0 24px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:18px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:700px){.grid{grid-template-columns:1fr}}
+:root{--bg:#0d0e12;--panel:#15171e;--panel2:#1a1d26;--line:#262b38;--txt:#f4f5f8;--mut:#9aa1b1;--acc:#7c5cff;--acc-soft:#7c5cff22;--ok:#2fbf71;--err:#e5484d}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,"Segoe UI",system-ui,Arial,sans-serif;background:var(--bg);color:var(--txt);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:34px 22px 70px}
+header.hero{display:flex;gap:22px;align-items:center;margin-bottom:26px}
+.avatar-wrap{position:relative;width:112px;height:112px;flex:none}
+.avatar{width:112px;height:112px;border-radius:50%;object-fit:cover;border:2px solid var(--line);background:var(--panel2);animation:floaty 4.5s ease-in-out infinite;position:relative;z-index:2}
+.avatar-ring{position:absolute;inset:-7px;border-radius:50%;border:2px solid transparent;z-index:1}
+.avatar-wrap.idle .avatar-ring{border-top-color:var(--acc);animation:spin 7s linear infinite;opacity:.55}
+.avatar-wrap.working .avatar-ring{border-top-color:var(--acc);border-right-color:var(--acc);animation:spin 1.1s linear infinite;box-shadow:0 0 26px var(--acc-soft)}
+.avatar-wrap.working .avatar{animation:pulse 1.6s ease-in-out infinite}
+.avatar-wrap.done .avatar-ring{border-color:var(--ok);box-shadow:0 0 22px #2fbf7133}
+.avatar-wrap.error .avatar-ring{border-color:var(--err)}
+.avatar-badge{position:absolute;right:2px;bottom:2px;width:30px;height:30px;border-radius:50%;background:var(--panel);border:2px solid var(--line);display:none;align-items:center;justify-content:center;font-size:16px;font-weight:800;z-index:3}
+.avatar-wrap.done .avatar-badge{display:flex;color:var(--ok);border-color:var(--ok)}
+.avatar-wrap.error .avatar-badge{display:flex;color:var(--err);border-color:var(--err)}
+.orbit{position:absolute;inset:-13px;z-index:0;display:none}
+.avatar-wrap.working .orbit{display:block;animation:spin 2.6s linear infinite}
+.orbit i{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--acc)}
+.orbit i:nth-child(1){top:0;left:50%}.orbit i:nth-child(2){bottom:8%;left:6%}.orbit i:nth-child(3){bottom:8%;right:6%}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes floaty{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-5px) scale(1.012)}}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+h1{font-size:30px;letter-spacing:-.02em;margin:0;font-weight:750}
+h1 span{color:var(--acc)}
+.owner{color:var(--mut);margin:5px 0 0;font-size:14px}
+#avatarStatus{margin:8px 0 0;font-size:14px;font-weight:600;color:var(--txt)}
+#avatarStatus small{color:var(--mut);font-weight:400}
+.sub{color:var(--mut);margin:0 0 22px;font-size:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:24px;margin-bottom:16px;box-shadow:0 10px 34px #00000038}
+.card h3{margin:0 0 6px;font-size:17px;letter-spacing:-.01em}
+.step-tag{font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:720px){.grid{grid-template-columns:1fr}}
 label{display:block;font-size:13px;color:var(--mut);margin:0 0 6px}
-input,select,textarea{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0f0f1c;color:var(--txt);font-size:15px}
+input,select,textarea{width:100%;padding:12px 13px;border-radius:11px;border:1px solid var(--line);background:#0f1117;color:var(--txt);font-size:15px;outline:none;transition:border-color .15s}
+input:focus,select:focus,textarea:focus{border-color:var(--acc)}
 textarea{min-height:90px;resize:vertical}
 .full{grid-column:1/-1}
-button{background:linear-gradient(90deg,var(--acc),#9333ea);color:#fff;border:0;padding:14px 26px;border-radius:12px;font-size:16px;font-weight:700;cursor:pointer}
-button:disabled{opacity:.5;cursor:wait}
-button.alt{background:#23233a}
-.check{display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px}.check input{width:auto}
-#log{background:#07070f;border:1px solid var(--line);border-radius:12px;padding:14px;height:220px;overflow:auto;font-family:Consolas,monospace;font-size:13px;white-space:pre-wrap;display:none}
-a.dl{display:inline-block;margin:6px 8px 0 0;padding:9px 14px;background:#23233a;border-radius:10px;color:#fff;text-decoration:none}
-video{width:100%;border-radius:12px;margin-top:12px}
-.thumbs img{width:31%;border-radius:10px;margin-right:1%}
-small{color:var(--mut)}
-.hero{display:flex;gap:20px;align-items:center;margin-bottom:6px}
-.avatar{width:104px;height:104px;border-radius:50%;object-fit:cover;border:3px solid var(--acc);box-shadow:0 8px 30px #7c3aed66;flex:none;background:#1d1d33}
-.owner{font-size:19px;font-weight:700;margin:4px 0 0}.owner small{font-weight:400}
-@media(max-width:560px){.avatar{width:76px;height:76px}h1{font-size:25px}}
-.steps{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin-bottom:12px;font-weight:600}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}.chips span{background:#1d1d33;border:1px solid var(--line);padding:6px 12px;border-radius:999px;font-size:13px;color:var(--mut)}
-#barwrap{display:none;background:#0f0f1c;border:1px solid var(--line);border-radius:999px;height:16px;overflow:hidden;margin:0 0 12px}
-#bar{height:100%;width:2%;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .6s}
-#status{display:none;margin:0 0 10px;font-weight:700}
-.presets{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}@media(max-width:900px){.presets{grid-template-columns:1fr 1fr}}@media(max-width:520px){.presets{grid-template-columns:1fr}}
-.preset{display:block;background:#0f0f1c;border:2px solid var(--line);border-radius:14px;padding:14px;cursor:pointer;color:var(--txt);margin:0}
-.preset input{width:auto;margin-right:8px}
-.preset b{font-size:16px}.preset small{display:block;margin-top:6px;line-height:1.45}
-.preset:has(input:checked){border-color:var(--acc2);background:#1d1830}
-.ffmpegwarn{display:block;background:#3a1414;border:2px solid #ef4444;border-radius:12px;padding:14px 18px;margin:14px 0;color:#fecaca;font-weight:700}
-.warnbox{display:none;background:#3a1414;border:1px solid #b91c1c;border-radius:12px;padding:12px 16px;margin-top:12px;color:#fecaca}
+button{background:var(--acc);color:#fff;border:0;padding:14px 30px;border-radius:12px;font-size:16px;font-weight:700;cursor:pointer;transition:filter .15s,transform .1s}
+button:hover{filter:brightness(1.12)}button:active{transform:scale(.985)}
+button:disabled{opacity:.45;cursor:wait}
+button.alt{background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:11px 18px;font-size:14px}
+button.danger{background:transparent;border:1px solid var(--err);color:#ff8589;padding:11px 18px;font-size:14px}
+.linkbtn{background:none;border:0;color:var(--mut);font-size:13px;padding:6px 2px;font-weight:500;text-decoration:underline}
+#log{background:#0a0b0f;border:1px solid var(--line);border-radius:12px;padding:14px;height:190px;overflow:auto;font-family:Consolas,monospace;font-size:12.5px;white-space:pre-wrap;display:none;color:#c9cedb}
+a.dl{display:inline-block;margin:6px 8px 0 0;padding:9px 14px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:#fff;text-decoration:none;font-size:14px}
+video{width:100%;border-radius:14px;margin-top:12px;background:#000}
+.thumbs img{width:31.5%;border-radius:10px;margin-right:1%}
+small{color:var(--mut);line-height:1.55}
+#barwrap{display:none;background:#0f1117;border:1px solid var(--line);border-radius:999px;height:12px;overflow:hidden;margin:0 0 12px}
+#bar{height:100%;width:2%;background:var(--acc);transition:width .5s ease}
+#status{display:none;margin:0 0 10px;font-weight:650}
+.presets{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}@media(max-width:860px){.presets{grid-template-columns:1fr 1fr}}@media(max-width:540px){.presets{grid-template-columns:1fr}}
+.preset{display:block;background:#0f1117;border:1.5px solid var(--line);border-radius:14px;padding:14px 16px;cursor:pointer;color:var(--txt);margin:0;transition:border-color .15s,background .15s}
+.preset:hover{border-color:#3a4157}
+.preset input{position:absolute;opacity:0;pointer-events:none}
+.preset b{font-size:15px;display:block}
+.preset small{display:block;margin-top:4px;line-height:1.45;font-size:12.5px}
+.preset:has(input:checked){border-color:var(--acc);background:var(--acc-soft)}
+.effects{display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.effects .fx-title{width:100%;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--mut)}
+.check{display:flex;gap:9px;align-items:center;color:var(--txt);font-size:14px;margin:0;cursor:pointer}
+.check input{appearance:none;width:40px;height:22px;border-radius:999px;background:#2a2f3e;border:1px solid var(--line);position:relative;cursor:pointer;transition:background .18s;flex:none;padding:0}
+.check input::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#c9cedb;transition:left .18s,background .18s}
+.check input:checked{background:var(--acc)}
+.check input:checked::after{left:20px;background:#fff}
+.ffmpegwarn{display:block;background:#2a1214;border:1.5px solid var(--err);border-radius:14px;padding:16px 18px;margin:0 0 16px;color:#ffd7d8;font-weight:600}
+.warnbox{display:none;background:#2a1214;border:1px solid #7a2b2e;border-radius:12px;padding:12px 16px;margin-top:14px;color:#ffd7d8;font-size:14px}
+details.card{padding:0}details.card>summary{cursor:pointer;font-weight:650;padding:20px 24px;list-style:none}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>.inner{padding:0 24px 24px}
+#vodrop{border:1.5px dashed #343b4f;border-radius:14px;padding:22px;text-align:center;background:#0f1117}
+@media(max-width:600px){.avatar-wrap,.avatar{width:84px;height:84px}h1{font-size:23px}.wrap{padding:22px 14px 50px}}
 </style></head><body><div class="wrap">
 <header class="hero">
+<div class="avatar-wrap idle" id="avatarWrap">
+<div class="orbit"><i></i><i></i><i></i></div>
+<div class="avatar-ring"></div>
 <img class="avatar" src="/assets/avatar.png" alt="Abid Grow More">
+<div class="avatar-badge" id="avatarBadge">✓</div>
+</div>
 <div>
-<h1>🎬 <span>Abid Grow More CineForge</span></h1>
-<p class="owner">Abid Grow More <small>· Founder &amp; Creator</small></p>
+<h1>Abid Grow More <span>CineForge</span></h1>
+<p class="owner">Universal HD Video Maker · <b id="ver">v__VERSION__</b> · aap ke apne laptop par, free resources se</p>
+<p id="avatarStatus">Tayyar hoon <small>— script aur voiceover dein, video main bana dunga</small></p>
 </div>
 </header>
-<p class="sub">HD Video Maker <b id="ver">v__VERSION__</b> — script, voiceover, motion graphics, infographics, captions aur thumbnail, sab ek jagah. Free resources only, aap ke apne laptop par.</p>
-<div class="steps"><span>1️⃣ Script dein</span><span>→</span><span>2️⃣ Voiceover dein</span><span>→</span><span>3️⃣ Editing style chunein</span><span>→</span><span>▶ Generate — baaki sab auto</span></div>
 __FFMPEG_WARNING__
-<div class="chips"><span>🇬🇧 English</span><span>🇪🇸 Spanish</span><span>🇩🇪 German</span><span>🎙️ Male/Female voice</span><span>📺 1920×1080 HD</span><span>📦 Batch queue</span><span>🆓 Free only</span></div>
 
 <div class="card">
-<h3 style="margin-top:0">1️⃣ Script dein</h3>
+<div class="step-tag">Step 1</div><h3>Script dein</h3>
 <p><small>Pictures team ne <b>nahi</b> deni — visuals, characters, charts, captions aur thumbnail tool khud banayega. Aap bas script, voiceover aur style dein.</small></p>
 <div class="grid">
 <div class="full"><label>Video title (khaali chhorein to script se khud ban jayega)</label><input id="topic" placeholder="e.g. 98-1 Senate Vote Shocks Washington" oninput="thumbSuggest()"></div>
@@ -253,7 +343,7 @@ __FFMPEG_WARNING__
 </div></div>
 
 <div class="card">
-<h3 style="margin-top:0">2️⃣ Voiceover dein</h3>
+<div class="step-tag">Step 2</div><h3>Voiceover dein</h3>
 <div id="vodrop" style="border:2px dashed var(--line);border-radius:14px;padding:20px;text-align:center">
 <p style="margin:4px 0"><b>Voiceover audio yahan drag-drop karein</b> ya file select karein (mp3 / wav / m4a)</p>
 <input type="file" id="voiceover" accept="audio/*,.mp3,.wav,.m4a,.ogg" onchange="voiceChosen(this)">
@@ -265,18 +355,34 @@ __FFMPEG_WARNING__
 <div><label>Auto voice</label><select id="voice"><option value="male">Male</option><option value="female">Female</option></select></div>
 </div></div>
 
-<div class="card"><h3 style="margin-top:0">3️⃣ Editing style chunein</h3>
+<div class="card"><div class="step-tag">Step 3</div><h3>Editing style chunein</h3>
 <div class="presets">
-<label class="preset"><input type="radio" name="preset" value="bible" checked onchange="presetChanged()"><b>📖 Bible / Faith</b><small>Parchment background, illustrated characters, bara handwritten text, scripture reference, chapters file.</small></label>
-<label class="preset"><input type="radio" name="preset" value="warning" onchange="presetChanged()"><b>⚠️ Warning Listicle</b><small>Beige style, laal robe wala character, "NEVER" thumbnail, watermark, numbered warnings.</small></label>
-<label class="preset"><input type="radio" name="preset" value="politics" onchange="presetChanged()"><b>🗞️ US Politics</b><small>Newspaper slides, highlighter headline, seat charts, map, document stamp, sources file.</small></label>
-<label class="preset"><input type="radio" name="preset" value="general" onchange="presetChanged()"><b>🎬 General</b><small>Dark motion graphics, har niche ke liye.</small></label>
+<label class="preset"><input type="radio" name="preset" value="auto" checked onchange="presetChanged()"><b>Auto</b><small>Script se khud samjhe — har qisam ki video ke liye. Yehi rakhein, tool style khud choose karega.</small></label>
+<label class="preset"><input type="radio" name="preset" value="politics" onchange="presetChanged()"><b>News / Politics</b><small>Newspaper slides, highlighter, seat charts, map, asal pictures.</small></label>
+<label class="preset"><input type="radio" name="preset" value="bible" onchange="presetChanged()"><b>Bible / Faith</b><small>Illustrated panels, characters, bara text, scripture reference.</small></label>
+<label class="preset"><input type="radio" name="preset" value="warning" onchange="presetChanged()"><b>Warning Listicle</b><small>Laal robe character, NEVER thumbnail, numbered warnings.</small></label>
+<label class="preset"><input type="radio" name="preset" value="documentary" onchange="presetChanged()"><b>Documentary / History</b><small>Cinematic full-screen pictures, serif headlines, timeline.</small></label>
+<label class="preset"><input type="radio" name="preset" value="finance" onchange="presetChanged()"><b>Finance / Business</b><small>Charts, counters, money visuals, saaf explainer style.</small></label>
+<label class="preset"><input type="radio" name="preset" value="health" onchange="presetChanged()"><b>Health</b><small>Fresh teal style, wellness pictures, practical points.</small></label>
+<label class="preset"><input type="radio" name="preset" value="story" onchange="presetChanged()"><b>Story / Motivation</b><small>Emotional cinematic scenes, particles, kahani wala andaaz.</small></label>
+<label class="preset"><input type="radio" name="preset" value="general" onchange="presetChanged()"><b>General</b><small>Har niche ke liye motion graphics + asal pictures.</small></label>
 </div>
-<div class="warnbox" id="factwarn">⚠️ <b>FACT-CHECK LAZMI HAI:</b> Politics preset mein tool script aur charts bana dega, lekin har number, date aur khabar publish karne se pehle apne verified source se check karein. Ghalat khabar channel ko nuqsan de sakti hai. Output mein <b>sources.txt</b> checklist milegi.</div>
-<p style="margin-top:16px"><button id="go" onclick="generate()" style="font-size:19px;padding:14px 34px">▶ Video Banao</button>
-<button class="alt" onclick="demo()">Demo (1 minute test)</button></p>
-<small>Bas yehi 3 steps hain. Lambi video render honay mein waqt lagega — pehle Demo se test kar lein.</small>
-<details style="margin-top:16px"><summary style="cursor:pointer;font-weight:700">⚙️ Advanced options (optional — zaroorat nahi)</summary>
+<div class="warnbox" id="factwarn"><b>FACT-CHECK LAZMI HAI:</b> Politics preset mein tool script aur charts bana dega, lekin har number, date aur khabar publish karne se pehle apne verified source se check karein. Ghalat khabar channel ko nuqsan de sakti hai. Output mein <b>sources.txt</b> checklist milegi.</div>
+<div class="effects"><span class="fx-title">Effects</span>
+<label class="check"><input type="checkbox" id="infographics" checked> Infographics</label>
+<label class="check"><input type="checkbox" id="motion_graphics" checked> Motion graphics</label>
+<label class="check"><input type="checkbox" id="sfx" checked> SFX</label>
+<label class="check"><input type="checkbox" id="vfx" checked> VFX</label>
+<label class="check"><input type="checkbox" id="transitions" checked> Transitions</label>
+<label class="check"><input type="checkbox" id="burn" checked> Captions</label>
+<label class="check"><input type="checkbox" id="background_music"> Music</label>
+<label class="check"><input type="checkbox" id="end_card" checked> End card</label>
+</div>
+<p style="margin:20px 0 4px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+<button id="go" onclick="generate()" style="font-size:18px;padding:16px 44px">Video Banao</button>
+<button id="cancel" class="danger" onclick="cancelJob()" style="display:none">Cancel</button>
+<button class="linkbtn" onclick="demo()">Pehli dafa? 1-minute demo test</button></p>
+<details style="margin-top:16px"><summary style="cursor:pointer;font-weight:700">Advanced options</summary>
 <div class="grid" style="margin-top:12px">
 <div class="full"><label>Thumbnail text (3–5 words) — khaali chhorein to tool khud bana dega</label><input id="thumb_text" maxlength="60" placeholder="e.g. NEVER DO THIS!"><small id="thumbsug" style="display:block;margin-top:6px"></small></div>
 <div><label>Niche</label><input id="niche" placeholder="e.g. documentary, history, tech, health"></div>
@@ -284,14 +390,20 @@ __FFMPEG_WARNING__
 <div><label>Target length (sirf auto-script ke liye)</label><select id="minutes"><option>8</option><option selected>10</option><option>15</option><option>20</option><option>25</option></select></div>
 <div><label>Style color</label><input id="color" type="color" value="#7c3aed"></div>
 <div class="full"><label>Reference images (bilkul optional — na dein to tool apne visuals use karega)</label><input id="refs" type="file" accept="image/*" multiple></div>
-<label class="check"><input type="checkbox" id="burn" checked> Captions video mein burn karein (Politics mein default off)</label>
 <label class="check"><input type="checkbox" id="watermark"> Thumbnail par mera avatar/logo watermark lagayein</label>
 <label class="check"><input type="checkbox" id="nvenc"> Nvidia GPU render (NVENC) — fail ho to CPU par auto-switch</label>
+<div><label>Scene pictures kahan se aayein?</label><select id="picture_source">
+<option value="auto" selected>Auto — Pexels (key ho to) phir AI picture, phir illustrated panel</option>
+<option value="ai">AI pictures (free, bina key — thoda waqt lagega)</option>
+<option value="pexels">Pexels stock photos (free key chahiye)</option>
+<option value="panels">Sirf illustrated panels (sab se tez, offline)</option>
+</select></div>
+<div><label>SFX volume</label><input id="sfx_volume" type="range" min="0" max="100" value="35"></div>
 </div></details>
 </div>
 
-<div class="card"><h3 style="margin-top:0">🔑 Settings — Free API Keys (optional)</h3>
-<p><small>Tool bina key ke bhi poora chalta hai. Behtar AI script ke liye apni <b>free</b> key yahan ek dafa paste kar dein — key sirf aap ke laptop ki <b>.env</b> file mein save hogi, kahin bheji nahi jati, aur dobara screen par show bhi nahi hoti.<br>
+<details class="card"><summary>Settings — Free API Keys (optional)</summary><div class="inner">
+<p><small>Tool bina key ke bhi poora chalta hai. AI brain (script samajhna + scene plan + title se poori script) ke liye <b>Gemini free key</b> sab se behtar hai. Asal stock pictures ke liye <b>Pexels free key</b> lagayein. Bina key ke bhi tool chalta hai — AI pictures free banti hain aur rule engine script samajhta hai. Apni <b>free</b> key yahan ek dafa paste kar dein — key sirf aap ke laptop ki <b>.env</b> file mein save hogi, kahin bheji nahi jati, aur dobara screen par show bhi nahi hoti.<br>
 Free key yahan se milegi: <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#c4b5fd">Google Gemini</a> ·
 <a href="https://console.groq.com/keys" target="_blank" style="color:#c4b5fd">Groq</a> ·
 <a href="https://www.pexels.com/api/" target="_blank" style="color:#c4b5fd">Pexels (stock photos)</a></small></p>
@@ -299,29 +411,29 @@ Free key yahan se milegi: <a href="https://aistudio.google.com/apikey" target="_
 <div><label>Gemini API key <span id="st-gemini"></span></label><input id="key-gemini" type="password" placeholder="AIza…"></div>
 <div><label>Groq API key <span id="st-groq"></span></label><input id="key-groq" type="password" placeholder="gsk_…"></div>
 <div><label>Pexels API key <span id="st-pexels"></span></label><input id="key-pexels" type="password" placeholder="Pexels key"></div>
-<div style="align-self:end"><button class="alt" onclick="saveKeys()">💾 Keys Save Karein</button></div>
-</div><p id="keymsg"><small></small></p></div>
+<div style="align-self:end"><button class="alt" onclick="saveKeys()">Keys Save Karein</button></div>
+</div><p id="keymsg"><small></small></p></div></details>
 
-<div class="card"><h3 style="margin-top:0">🔄 Update — poori zip dobara nahi!</h3>
+<details class="card"><summary>Update — poori zip dobara nahi</summary><div class="inner">
 <p><small>Abhi aap ka version: <b id="ver2">v__VERSION__</b>. Naya version aaye to tool GitHub se khud bata dega aur ek click mein update ho jayega — poori zip dobara download/extract nahi karni. Muse kabhi chhoti update file bheje to woh bhi neeche se lag sakti hai. <b>Aap ki videos, API keys aur avatar mehfooz rahenge.</b></small></p>
 <div class="grid">
 <div><label>GitHub repo (public) — format: username/repo</label><input id="ghrepo" value="craftpro185-coder/abid-grow-more-cineforge" placeholder="username/repo"></div>
-<div style="align-self:end"><button class="alt" onclick="saveRepo()">💾 Repo Save Karein</button>
-<button class="alt" onclick="checkUpdate(true)">🔍 Update check karein</button></div>
+<div style="align-self:end"><button class="alt" onclick="saveRepo()">Repo Save Karein</button>
+<button class="alt" onclick="checkUpdate(true)">Update check karein</button></div>
 </div>
 <p id="ghmsg"><small>Tool khulte hi GitHub repo se khud update check kar lega aur sirf batayega — code tabhi badlega jab aap khud "Update karein" dabayenge. Repo pehle se set hai, aap ko kuch type nahi karna. Koi GitHub password/token kabhi nahi manga jayega.</small></p>
-<p id="ghbtn" style="display:none"><button onclick="githubUpdate()">⬆️ Update karein (confirm)</button></p>
+<p id="ghbtn" style="display:none"><button onclick="githubUpdate()">Update karein</button></p>
 <hr style="border-color:var(--line)">
 <p><small><b>Manual tareeqa (fallback):</b> Muse ki bheji hui chhoti update file yahan se bhi laga sakte hain.</small></p>
 <div class="grid">
 <div><label>Update file (.zip) select karein</label><input id="updfile" type="file" accept=".zip"></div>
-<div style="align-self:end"><button class="alt" onclick="applyUpdate()">⬆️ Update file lagayein</button></div>
-</div><p id="updmsg"><small></small></p></div>
+<div style="align-self:end"><button class="alt" onclick="applyUpdate()">Update file lagayein</button></div>
+</div><p id="updmsg"><small></small></p></div></details>
 
-<div class="card"><h3 style="margin-top:0">📦 Batch Queue (team / multi-channel)</h3>
+<details class="card"><summary>Team — Batch Queue (multi-channel)</summary><div class="inner">
 <p><small>CSV paste karein — har row ek video, ek ke baad ek render hogi, output har channel ke alag folder mein. 3-step batch: columns script_file,voiceover_file,preset,title — files tool ke folder ya uploads folder mein rakhein. Purane columns (topic,language,voice,length,channel) bhi chalte hain.</small></p>
 <textarea id="csv" placeholder="topic,language,voice,length,channel&#10;Ocean Mysteries,en,male,10,Ocean Facts EN&#10;Misterios del océano,es,female,8,Ocean Facts ES"></textarea>
-<p><button class="alt" onclick="batch()">Batch Start Karein</button></p></div>
+<p><button class="alt" onclick="batch()">Batch Start Karein</button></p></div></details>
 
 <p id="status"></p><div id="barwrap"><div id="bar"></div></div><div id="log"></div><div id="result"></div>
 </div>
@@ -329,6 +441,32 @@ Free key yahan se milegi: <a href="https://aistudio.google.com/apikey" target="_
 const $=id=>document.getElementById(id);
 function selectedPreset(){return document.querySelector('input[name=preset]:checked').value;}
 function presetChanged(){const p=selectedPreset();$('factwarn').style.display=p==='politics'?'block':'none';$('burn').checked=(p!=='politics');thumbSuggest();}
+
+let currentJob=null;
+function setAvatar(state,text,sub){
+  const w=$('avatarWrap');w.className='avatar-wrap '+state;
+  $('avatarBadge').textContent=state==='done'?'✓':state==='error'?'!':'';
+  $('avatarStatus').innerHTML=text+(sub?' <small>— '+sub+'</small>':'');
+}
+function avatarFromLog(lines,pct){
+  const last=lines[lines.length-1]||'';
+  let m=last.match(/Scene (\d+)\/(\d+) picture/);
+  if(m)return setAvatar('working','Scene '+m[1]+'/'+m[2]+' ki picture bana raha hoon','asal picture har scene ke liye');
+  m=last.match(/Scene (\d+)\/(\d+) render/);
+  if(m)return setAvatar('working','Video render ho rahi hai '+pct+'%','scene '+m[1]+'/'+m[2]);
+  if(/AI brain|scene plan/.test(last))return setAvatar('working','Script samajh raha hoon','AI brain scene plan bana raha hai');
+  if(/script use ho|scenes\./.test(last))return setAvatar('working','Script samajh raha hoon','scenes aur headlines tayyar ho rahe hain');
+  if(/Voiceover/.test(last))return setAvatar('working','Voiceover tayyar kar raha hoon','awaaz video ke saath set ho rahi hai');
+  if(/animated scene frames|scene cards/.test(last))return setAvatar('working','Motion graphics bana raha hoon','infographics aur animation');
+  if(/Captions|thumbnails/.test(last))return setAvatar('working','Captions aur thumbnail bana raha hoon','aakhri cheezein');
+  if(/transitions|SFX/.test(last))return setAvatar('working','Transitions aur SFX laga raha hoon','smooth editing');
+  setAvatar('working','Kaam kar raha hoon',pct+'% mukammal');
+}
+async function cancelJob(){
+  if(!currentJob)return;
+  await fetch('/api/job/'+currentJob+'/cancel',{method:'POST'});
+  setAvatar('idle','Cancel kar raha hoon','ek lamha');
+}
 let thumbTimer=null;
 function thumbSuggest(){clearTimeout(thumbTimer);thumbTimer=setTimeout(async()=>{const t=$('topic').value.trim();if(!t){$('thumbsug').textContent='';return;}try{const r=await fetch('/api/thumb-suggestion?preset='+selectedPreset()+'&topic='+encodeURIComponent(t));const j=await r.json();if(j.suggestion)$('thumbsug').innerHTML='💡 Auto suggestion: <b>'+j.suggestion+'</b> — pasand ho to khaali chhor dein, tool yehi lagayega. Apna text likhna ho to sirf 3–5 bare alfaaz likhein, poora title nahi.';}catch(e){}},450);}
 function showLog(lines){const el=$('log');el.style.display='block';el.textContent=lines.join('\n');el.scrollTop=el.scrollHeight;
@@ -336,12 +474,12 @@ function showLog(lines){const el=$('log');el.style.display='block';el.textConten
   let pct=5;const m=lines.join('\n').match(/Scene (\d+)\/(\d+) render/g);
   if(m){const last=m[m.length-1].match(/Scene (\d+)\/(\d+)/);pct=25+Math.round(70*last[1]/last[2]);}
   if(lines.some(l=>l.includes('Done!')))pct=100;
-  $('bar').style.width=pct+'%';$('status').textContent='⏳ Kaam ho raha hai… '+pct+'% — '+(lines[lines.length-1]||'');}
+  $('bar').style.width=pct+'%';$('status').textContent='Kaam ho raha hai — '+pct+'%';avatarFromLog(lines,pct);}
 async function poll(job){
   while(true){
     const r=await fetch('/api/job/'+job);const j=await r.json();showLog(j.log);
-    if(j.status==='done'){$('status').textContent='✅ Mukammal! Video tayyar hai.';$('bar').style.width='100%';renderResult(j.result);$('go').disabled=false;return;}
-    if(j.status==='error'){$('status').textContent='❌ Error: '+j.error;showLog(j.log.concat(['❌ '+j.error]));$('go').disabled=false;return;}
+    if(j.status==='done'){setAvatar('done','Video tayyar hai','neeche dekh lein aur download karein');$('cancel').style.display='none';$('status').textContent='Mukammal — video tayyar hai.';$('bar').style.width='100%';renderResult(j.result);$('go').disabled=false;return;}
+    if(j.status==='error'){setAvatar('error','Kuch ruk gaya hai','error neeche likha hai, screenshot bhej dein');$('cancel').style.display='none';$('status').textContent='Error: '+j.error;showLog(j.log.concat(['❌ '+j.error]));$('go').disabled=false;return;}
     await new Promise(s=>setTimeout(s,1500));
   }
 }
@@ -372,13 +510,17 @@ function voiceChosen(input){const f=input.files[0];const p=$('vopreview');if(!f)
 async function readVoiceover(){const f=$('voiceover').files[0];if(!f)return null;const data=await new Promise(res=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.readAsDataURL(f);});return {name:f.name,data};}
 async function generate(demoMode){
   if(!demoMode&&!$('script').value.trim()&&!$('voiceover').files[0]&&!$('topic').value.trim()){alert('Script paste karein ya voiceover audio select karein — bas yehi chahiye.');return;}
-  $('go').disabled=true;$('result').innerHTML='';
-  const payload={topic:$('topic').value,niche:$('niche').value,channel:$('channel').value||'My Channel',
+  $('go').disabled=true;$('result').innerHTML='';setAvatar('working','Script samajh raha hoon','shuru kar raha hoon');
+  const payload={topic:$('topic').value,niche:$('niche').value,channel:$('channel').value||'',
     preset:selectedPreset(),language:$('language').value,voice:$('voice').value,minutes:parseFloat($('minutes').value),
     color:$('color').value,thumb_text:$('thumb_text').value,script:$('script').value,burn_captions:$('burn').checked,
-    use_nvenc:$('nvenc').checked,avatar_watermark:$('watermark').checked,demo:!!demoMode,ref_images_b64:await readRefs(),voiceover_b64:demoMode?null:await readVoiceover()};
+    use_nvenc:$('nvenc').checked,avatar_watermark:$('watermark').checked,
+    picture_source:$('picture_source').value,motion_graphics:$('motion_graphics').checked,
+    infographics:$('infographics').checked,sfx:$('sfx').checked,vfx:$('vfx').checked,
+    transitions:$('transitions').checked,background_music:$('background_music').checked,
+    end_card:$('end_card').checked,sfx_volume:$('sfx_volume').value/100,demo:!!demoMode,ref_images_b64:await readRefs(),voiceover_b64:demoMode?null:await readVoiceover()};
   const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-  const j=await r.json();if(!r.ok){alert('❌ '+j.error);$('go').disabled=false;return;}poll(j.job);
+  const j=await r.json();if(!r.ok){alert('Error: '+j.error);setAvatar('error','Shuru nahi ho saka',j.error);$('go').disabled=false;return;}currentJob=j.job;$('cancel').style.display='inline-block';poll(j.job);
 }
 function demo(){generate(true);}
 async function loadKeys(){
@@ -443,10 +585,10 @@ async function applyUpdate(){
 }
 async function batch(){
   if(!$('csv').value.trim()){alert('CSV paste karein pehle.');return;}
-  $('go').disabled=true;$('result').innerHTML='';
+  $('go').disabled=true;$('result').innerHTML='';setAvatar('working','Script samajh raha hoon','shuru kar raha hoon');
   const r=await fetch('/api/batch',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({csv:$('csv').value,use_nvenc:$('nvenc').checked})});
-  const j=await r.json();if(!r.ok){alert('❌ '+j.error);$('go').disabled=false;return;}poll(j.job);
+  const j=await r.json();if(!r.ok){alert('Error: '+j.error);setAvatar('error','Shuru nahi ho saka',j.error);$('go').disabled=false;return;}currentJob=j.job;$('cancel').style.display='inline-block';poll(j.job);
 }
 </script></body></html>"""
 
@@ -459,7 +601,7 @@ def ffmpeg_warning_html():
             return ""
     except Exception:
         return ""
-    return ('<div class="ffmpegwarn">⚠️ FFmpeg nahi hai — video nahi banegi. '
+    return ('<div class="ffmpegwarn">FFmpeg nahi hai — video nahi banegi. '
             'Tool band karke <b>setup</b> chalaye, woh khud download kar dega. '
             'Tareeqa: ye page aur kaali window band karein, tool ke folder mein '
             '<b>setup</b> par double-click karein, setup mukammal honay dein '
@@ -506,6 +648,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, updater.check_github_update())
             except updater.UpdateError as exc:
                 return self._send(400, {"error": str(exc)})
+        if path.startswith("/api/job/") and path.endswith("/cancel"):
+            job_id = path.split("/")[3]
+            if job_id in JOBS:
+                JOBS[job_id]["cancelled"] = True
+                return self._send(200, {"ok": True})
+            return self._send(404, {"error": "job nahi mila"})
         if path.startswith("/api/job/"):
             job = JOBS.get(path.rsplit("/", 1)[-1])
             return self._send(200 if job else 404, job or {"error": "job not found"})
@@ -598,7 +746,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     cineforge.normalize_preset(r.get("preset") or "general")
                 except ValueError:
-                    return self._send(400, {"error": "CSV mein preset ghalat hai. Sirf bible, warning, politics ya general likhein."})
+                    return self._send(400, {"error": "CSV mein preset ghalat hai. auto, bible, warning, politics, documentary, finance, health, story ya general likhein."})
             return self._send(200, {"job": start_job("batch", payload)})
         return self._send(404, {"error": "not found"})
 
@@ -607,7 +755,7 @@ def main():
     parser = argparse.ArgumentParser(description="Abid Grow More CineForge")
     parser.add_argument("--demo", action="store_true", help="short test render, no UI")
     parser.add_argument("--preset", default="general",
-                        choices=["general", "bible", "warning", "politics"],
+                        choices=["auto", "general", "bible", "warning", "politics", "documentary", "finance", "health", "story"],
                         help="demo preset style")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
@@ -619,11 +767,16 @@ def main():
             "bible": "How to Walk with God Every Day",
             "warning": "7 DANGEROUS Things Christians Do at Funerals",
             "politics": "98-1 Senate Vote Shocks Washington",
+            "auto": "The Untold Story of the Roman Empire",
+            "documentary": "The Untold Story of the Roman Empire",
+            "finance": "How Money Really Works",
+            "health": "5 Morning Habits for a Healthy Heart",
+            "story": "The Man Who Never Gave Up",
         }
         result = cineforge.generate({
             "topic": demo_topics[args.preset],
             "niche": "documentary", "language": "en", "voice": "male",
-            "minutes": 10, "channel": "Demo Channel", "color": "#7c3aed",
+            "minutes": 10, "channel": "", "color": "#7c3aed",
             "burn_captions": args.preset != "politics", "demo": True,
             "preset": args.preset,
         })

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Abid Grow More CineForge — HD Video Maker (v2.2.0)
+Abid Grow More CineForge — HD Video Maker (v3.0.0)
 Core pipeline: script -> voiceover -> motion-graphic scenes -> captions
 -> thumbnails -> 1920x1080 MP4 render with FFmpeg.
 
@@ -14,6 +14,7 @@ No keys are embedded in this code. Never share your keys with anyone.
 """
 import asyncio
 import base64
+import hashlib
 import json
 import math
 import os
@@ -75,6 +76,108 @@ def _paste_sprite(img, name, cx, bottom, height, scale=1):
     img.paste(resized, (int(cx * scale - w / 2), int(bottom * scale - h)),
               resized)
     return True
+
+
+# ------------------------------------------------- scene panels (v2.3)
+# AI-illustrated bundled panels (assets/panels/*.jpg + .jpg.b64 text for
+# GitHub). Har preset ke 6 alag panels; scene keywords se choose hote hain
+# aur consecutive scenes mein kabhi same panel repeat nahi hota.
+_PANEL_CACHE = {}
+PANEL_SETS = {
+    "politics": ["politics-capitol", "politics-whitehouse", "politics-chamber",
+                 "politics-map", "politics-document", "politics-port"],
+    "bible": ["bible-desert", "bible-temple", "bible-sea",
+              "bible-mountain", "bible-village", "bible-scroll"],
+    "warning": ["bible-sea", "bible-desert", "bible-temple",
+                "bible-scroll", "bible-village", "bible-mountain"],
+    "general": ["bible-mountain", "politics-map", "bible-desert",
+                "politics-port", "bible-village", "bible-sea"],
+    "documentary": ["bible-temple", "bible-desert", "bible-village",
+                    "bible-mountain", "bible-scroll", "bible-sea"],
+    "finance": ["politics-capitol", "politics-map", "politics-port",
+                "politics-document", "politics-whitehouse", "bible-village"],
+    "health": ["bible-mountain", "bible-village", "bible-sea",
+               "bible-desert", "bible-temple", "bible-scroll"],
+    "story": ["bible-desert", "bible-mountain", "bible-sea",
+              "bible-village", "bible-temple", "bible-scroll"],
+}
+PANEL_CAPTIONS = {
+    "politics-capitol": "U.S. CAPITOL / WASHINGTON, D.C.",
+    "politics-whitehouse": "THE WHITE HOUSE / WASHINGTON, D.C.",
+    "politics-chamber": "THE CHAMBER / CAPITOL HILL",
+    "politics-map": "ACROSS THE UNITED STATES",
+    "politics-document": "THE OFFICIAL RECORD",
+    "politics-port": "PORTS, FACTORIES & SUPPLY LINES",
+    "bible-desert": "THE JOURNEY",
+    "bible-temple": "A PLACE OF PRAYER",
+    "bible-sea": "PEACE IN THE STORM",
+    "bible-mountain": "THE VALLEY OF PROMISE",
+    "bible-village": "AMONG THE PEOPLE",
+    "bible-scroll": "THE WORD",
+}
+_PANEL_KEYWORDS = [
+    ("politics-port", r"\b(port|ports|shipping|factory|factories|supply|container|containers|trade|tariff|tariffs|manufacturing|imports?|exports?)\b"),
+    ("politics-whitehouse", r"\b(white house|president|presidential|oval office|executive order)\b"),
+    ("politics-chamber", r"\b(senate|house of representatives|congress|chamber|vote|voted|voting|floor debate|lawmakers?)\b"),
+    ("politics-document", r"\b(court|judge|gavel|document|documents|files?|law|bill|signed|signing|ruling|legal)\b"),
+    ("politics-map", r"\b(map|states|across america|nationwide|cities|counties|districts?)\b"),
+    ("politics-capitol", r"\b(capitol|washington|d\.c\.)\b"),
+    ("bible-sea", r"\b(sea|storm|boat|waves?|water|shore|fishermen|fear|afraid|anxious|anxiety)\b"),
+    ("bible-temple", r"\b(temple|church|prayer|pray|worship|altar|sacrifice)\b"),
+    ("bible-scroll", r"\b(scroll|scripture|word of god|bible|read|reading|verse|promise|promises)\b"),
+    ("bible-mountain", r"\b(mountain|valley|river|hills?|shepherd|pasture|rest|peace)\b"),
+    ("bible-village", r"\b(village|town|market|people|neighbours?|neighbors?|family|home|daily|every day)\b"),
+    ("bible-desert", r"\b(desert|wilderness|road|journey|walk|walking|path|alone|waiting|wait|silence|silent)\b"),
+]
+
+def _load_panel(name):
+    if name in _PANEL_CACHE:
+        return _PANEL_CACHE[name]
+    folder = BASE_DIR / "assets" / "panels"
+    jpg = folder / f"{name}.jpg"
+    if not jpg.is_file():
+        encoded = folder / f"{name}.jpg.b64"
+        if encoded.is_file():
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                jpg.write_bytes(base64.b64decode(
+                    "".join(encoded.read_text(encoding="ascii").split())))
+            except Exception:
+                pass
+    panel = None
+    if jpg.is_file():
+        try:
+            panel = Image.open(jpg).convert("RGB")
+        except Exception:
+            panel = None
+    _PANEL_CACHE[name] = panel
+    return panel
+
+def _choose_panel(scene, preset, index, previous=""):
+    """Keyword match pehle, warna rotation; pichla panel kabhi repeat nahi."""
+    allowed = PANEL_SETS.get(preset, PANEL_SETS["general"])
+    text = ((scene.get("narration") or "") + " " +
+            (scene.get("headline") or scene.get("title") or "")).lower()
+    chosen = ""
+    for name, pattern in _PANEL_KEYWORDS:
+        if name in allowed and re.search(pattern, text):
+            chosen = name
+            break
+    if not chosen or chosen == previous:
+        start = index % len(allowed)
+        for step in range(len(allowed)):
+            cand = allowed[(start + step) % len(allowed)]
+            if cand != previous and cand != chosen:
+                chosen = cand
+                break
+    return chosen
+
+def _display_channel(channel):
+    name = str(channel or "").strip()
+    if name.lower() in ("", "my channel", "demo channel", "channel",
+                        "untitled", "my-channel"):
+        return ""
+    return name
 
 
 VOICES = {
@@ -148,6 +251,16 @@ def run(cmd, cwd=None):
 def probe_duration(path):
     out = run([
         FFPROBE, "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+    ]).stdout.strip()
+    return float(out)
+
+
+def probe_video_duration(path):
+    """Sirf video stream ki duration (audio lambi ho to format dhoka deta hai)."""
+    out = run([
+        FFPROBE, "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=duration",
         "-of", "default=noprint_wrappers=1:nokey=1", str(path),
     ]).stdout.strip()
     return float(out)
@@ -285,13 +398,13 @@ TEMPLATES = {
 
 
 def builtin_scenes(topic, niche, language, target_minutes, preset="general"):
-    if preset != "general":
+    if preset in ("bible", "warning", "politics"):
         return preset_scenes(topic, niche, language, target_minutes, preset)
     t = TEMPLATES.get(language, TEMPLATES["en"])
     niche = niche or "this field"
     total_words = int(target_minutes * WORDS_PER_MINUTE.get(language, 145))
-    scene_words = 75  # ~30 seconds of narration per scene
-    count = max(4, min(60, round(total_words / scene_words)))
+    scene_words = 40  # ~16 seconds of narration per scene
+    count = max(4, min(120, round(total_words / scene_words)))
     scenes = []
     for i in range(count):
         if i == 0:
@@ -315,20 +428,91 @@ def builtin_scenes(topic, niche, language, target_minutes, preset="general"):
 
 # ------------------------------------------------------------------ presets
 PRESETS = {
-    "general": {"label": "General (v1 style)"},
+    "auto": {"label": "Auto (script se khud samjhe)"},
+    "general": {"label": "General"},
     "bible": {"label": "Bible / Faith Teaching"},
     "warning": {"label": "Warning Listicle"},
-    "politics": {"label": "US Politics Explainer"},
+    "politics": {"label": "News / US Politics Explainer"},
+    "documentary": {"label": "Documentary / History"},
+    "finance": {"label": "Finance / Business"},
+    "health": {"label": "Health / Wellness"},
+    "story": {"label": "Story / Motivation"},
 }
 PRESET_ALIASES = {"faith": "bible", "bible-faith": "bible", "listicle": "warning",
-                  "us-politics": "politics", "news": "politics", "": "general"}
+                  "us-politics": "politics", "news": "politics",
+                  "history": "documentary", "business": "finance",
+                  "money": "finance", "wellness": "health",
+                  "motivation": "story", "": "auto"}
+
+# Universal style themes: rang + typography har style ki pehchan.
+STYLE_THEMES = {
+    "general":     {"accent": (124, 58, 237), "kicker": "THE FULL STORY", "font": "sans"},
+    "documentary": {"accent": (196, 148, 58), "kicker": "DOCUMENTARY", "font": "serif"},
+    "finance":     {"accent": (22, 163, 74),  "kicker": "MONEY & MARKETS", "font": "condensed"},
+    "health":      {"accent": (13, 148, 136), "kicker": "HEALTH & WELLNESS", "font": "sans"},
+    "story":       {"accent": (219, 112, 64), "kicker": "THE STORY", "font": "serif"},
+    "bible":       {"accent": (196, 30, 42),  "kicker": "TODAY'S PROMISE", "font": "hand"},
+    "warning":     {"accent": (196, 30, 42),  "kicker": "A BIBLICAL WARNING", "font": "condensed"},
+    "politics":    {"accent": (196, 30, 42),  "kicker": "WASHINGTON, D.C.", "font": "serif"},
+}
 
 def normalize_preset(value):
-    v = str(value or "general").strip().lower().replace("_", "-").replace(" ", "-")
+    v = str(value or "auto").strip().lower().replace("_", "-").replace(" ", "-")
     v = PRESET_ALIASES.get(v, v)
     if v not in PRESETS:
-        raise ValueError("Preset sirf general, bible, warning ya politics ho sakta hai.")
+        raise ValueError("Style sirf auto, general, bible, warning, politics, "
+                         "documentary, finance, health ya story ho sakta hai.")
     return v
+
+_STYLE_KEYWORDS = [
+    ("warning", r"\b(never do|dangerous things|warning|beware|funeral|signs you)\b"),
+    ("bible", r"\b(god|jesus|bible|scripture|psalm|prayer|pray|faith|church|verse|lord|holy)\b"),
+    ("politics", r"\b(senate|congress|president|white house|capitol|election|vote|voted|lawmakers?|washington)\b"),
+    ("finance", r"\b(money|stock|stocks|market|invest|investment|business|economy|inflation|bank|profit|revenue|dollar|wealth|rich|finance)\b"),
+    ("health", r"\b(health|doctor|diet|exercise|sleep|weight|vitamin|disease|heart|brain|nutrition|fitness|blood)\b"),
+    ("documentary", r"\b(history|ancient|century|empire|war|king|queen|civilization|archaeolog|discovered|ruins|dynasty|revolution)\b"),
+    ("story", r"\b(story|once upon|journey|dream|never gave up|motivation|success story|life of)\b"),
+]
+
+def suggest_style(text, topic=""):
+    """Script/topic keywords se style khud choose karo (Auto mode)."""
+    blob = ((topic or "") + " " + (text or "")[:4000]).lower()
+    best, best_hits = "general", 0
+    for style, pattern in _STYLE_KEYWORDS:
+        hits = len(re.findall(pattern, blob))
+        if hits > best_hits:
+            best, best_hits = style, hits
+    return best
+
+_VISUAL_NOUNS = [
+    (r"\b(port|shipping|container|factory|supply)\b", "container port cranes cargo ship sunset"),
+    (r"\b(senate|congress|capitol|vote|lawmaker)\b", "united states capitol building washington"),
+    (r"\b(white house|president)\b", "white house washington dc lawn"),
+    (r"\b(money|stock|market|invest|bank|dollar)\b", "stock market charts finance city skyline"),
+    (r"\b(health|doctor|hospital|diet|exercise)\b", "healthy lifestyle doctor wellness nature"),
+    (r"\b(ancient|empire|ruins|temple|king|war|history)\b", "ancient ruins temple golden light history"),
+    (r"\b(god|prayer|bible|church|faith|storm|sea)\b", "sunrise mountains peaceful valley light"),
+    (r"\b(city|street|people|family|home)\b", "city street people golden hour"),
+    (r"\b(mountain|river|forest|nature|ocean|sea)\b", "mountain river valley sunrise nature"),
+    (r"\b(technology|computer|phone|internet|robot|ai)\b", "modern technology city lights futuristic"),
+    (r"\b(school|student|book|learn|education)\b", "library books warm light study"),
+    (r"\b(food|kitchen|cook|restaurant)\b", "fresh food kitchen cooking warm"),
+]
+
+def _visual_query(scene, preset, topic=""):
+    """Rule engine: scene ke nouns se picture search query banao."""
+    blob = ((scene.get("headline") or "") + " " +
+            (scene.get("narration") or "")).lower()
+    for pattern, query in _VISUAL_NOUNS:
+        if re.search(pattern, blob):
+            return query
+    words = [w for w in re.findall(r"[a-z]{4,}", blob)
+             if w not in ("this", "that", "with", "from", "they", "them",
+                          "then", "when", "what", "your", "have", "will",
+                          "about", "there", "their", "would", "could")]
+    base = " ".join(words[:4]) or (topic or "cinematic landscape")
+    return base + " cinematic"
+
 
 SCRIPTURE_PLACEHOLDERS = ["Psalm 27:1", "Joshua 1:9", "Proverbs 3:5-6",
                           "Isaiah 41:10", "Romans 8:28", "Psalm 46:1",
@@ -399,33 +583,40 @@ PRESET_TEMPLATES = {
    "bullets": ["Die Hauptzahl", "Die Schwelle", "Wer entscheidet"]}},
 }
 
+
 def _topic_numbers(topic):
-    topic = topic or ""
-    votes = re.findall(r"\d+\s*[-–]\s*\d+", topic)
-    rest = re.findall(r"\$?\d[\d,]*\.?\d*\s*(?:[BMK]|billion|million)?", topic, re.I)
-    return votes + [r for r in rest if r.strip() not in
-                    {v.replace(" ", "") for v in votes} and
-                    all(r.strip() not in v.replace(" ", "").split("-") for v in votes)]
+    """Topic se sirf sanjeeda numbers: asal vote ya unit wala stat.
+    Khali saal (2020) ya khali number kabhi headline number nahi."""
+    out = []
+    vote = _extract_vote(topic or "")
+    if vote:
+        out.append(vote["label"])
+    stat = _extract_stat(topic or "")
+    if stat and stat not in out:
+        out.append(stat)
+    return out
 
 def _topic_count(topic, default=7):
     m = re.match(r"\s*(\d{1,2})\b", topic or "")
     return int(m.group(1)) if m else default
 
+
 def preset_scenes(topic, niche, language, target_minutes, preset):
     tpl = PRESET_TEMPLATES[preset].get(language, PRESET_TEMPLATES[preset]["en"])
     total_words = int(target_minutes * WORDS_PER_MINUTE.get(language, 145))
-    # Politics: chhoti scenes (~55 alfaaz) + 3 reveal layouts = har layout
-    # takreeban 5-10 second, reference channel wali pacing.
-    per_scene = 55 if preset == "politics" else 75
-    count = max(5, min(90 if preset == "politics" else 60,
-                       round(total_words / per_scene)))
-    numbers = _topic_numbers(topic)
-    number = numbers[0].strip() if numbers else "[NUMBER — FACT CHECK KAREIN]"
-    fmt = {"topic": topic, "niche": niche or "", "number": number,
+    # Chhoti scenes: har layout takreeban 6-12 second narration.
+    per_scene = 28 if preset == "politics" else 36
+    count = max(5, min(120, round(total_words / per_scene)))
+    vote = _extract_vote(topic)
+    stat = _extract_stat(topic)
+    number = vote["label"] if vote else stat
+    fmt = {"topic": topic, "niche": niche or "",
+           "number": number or "one decision",
            "count": _topic_count(topic)}
     scenes = []
+    previous_panel = ""
     for i in range(count):
-        n = max(1, i)  # scene 2 = Principle/Warning 1, scene 3 = 2, ...
+        n = max(1, i)
         f = dict(fmt, n=n)
         if i == 0:
             title, text = tpl["hook_t"], tpl["hook"]
@@ -439,21 +630,44 @@ def preset_scenes(topic, niche, language, target_minutes, preset):
             title, text = tpl["apply_t"], tpl["apply"]
         else:
             title, text = tpl["point_t"], tpl["point"]
-        scene = {"title": title.format(**f), "headline": title.format(**f),
-                 "narration": text.format(**f), "bullets": list(tpl["bullets"]),
+        narration = text.format(**f)
+        # Template ke placeholder number wale jumlay saaf karo jab asal
+        # number mojood na ho (video mein placeholder kabhi nahi).
+        if not number:
+            narration = narration.replace(
+                "The number is one decision, and it just changed the story on",
+                "Something just changed the story on")
+            narration = narration.replace(
+                "El número es one decision, y acaba de cambiar la historia de",
+                "Algo acaba de cambiar la historia de")
+            narration = narration.replace(
+                "Die Zahl lautet one decision, und sie hat die Geschichte zu",
+                "Etwas hat die Geschichte gerade verändert:")
+        headline = title.format(**f)
+        if preset == "politics" and i == 0 and not number:
+            headline = _shorten_phrase(topic, max_words=9) or "What Happened in Washington"
+        scene = {"title": headline, "headline": headline,
+                 "narration": narration, "bullets": list(tpl["bullets"]),
                  "preset": preset}
         if preset in ("bible", "warning"):
-            scene["reference"] = SCRIPTURE_PLACEHOLDERS[i % len(SCRIPTURE_PLACEHOLDERS)]
-            scene["kicker"] = "BIBLICAL WARNING — VERSE CHECK" if preset == "warning" else "TODAY'S PROMISE"
+            scene["kicker"] = "A BIBLICAL WARNING" if preset == "warning" else "TODAY'S PROMISE"
         if preset == "politics":
-            scene["kicker"] = ["CAPITOL HILL - BREAKING VOTE", "REWIND ONE DAY",
-             "THE NUMBERS", "WASHINGTON, D.C.", "WHAT HAPPENS NEXT",
-             "THE TIMELINE", "BY THE NUMBERS", "THE DEADLINE"][i % 8]
-            scene["big_number"] = number
-            scene["data_type"] = ["big_number", "house_dots", "vote_bars", "senate_dots",
-             "map", "clock", "document", "big_stat", "timeline"][i % 9]
-            scene["highlight"] = number if number in scene["headline"] else ""
-            scene["source"] = "Source: [verified source] (date)"
+            scene["kicker"] = ["WASHINGTON, D.C.", "WHAT HAPPENED",
+             "THE DETAILS", "THE TIMELINE", "WHAT COMES NEXT",
+             "ACROSS AMERICA", "THE REACTION", "THE DEADLINE"][i % 8]
+            if vote and i in (0, 3):
+                scene["vote"] = vote
+                scene["big_number"] = vote["label"]
+                scene["highlight"] = vote["label"]
+                scene["data_type"] = "house_dots" if vote["chamber"] == "house" else "senate_dots"
+            elif stat and i == 0:
+                scene["big_number"] = stat
+                scene["data_type"] = "big_stat"
+            else:
+                scene["data_type"] = ["timeline", "map", "document",
+                                      "quote", "clock", "map"][i % 6]
+        scene["panel"] = _choose_panel(scene, preset, i, previous_panel)
+        previous_panel = scene["panel"]
         scenes.append(scene)
     return scenes
 
@@ -463,61 +677,127 @@ _SCRIPTURE_RE = re.compile(
     r"1\s?Corinthians|2\s?Corinthians|Galatians|Ephesians|Philippians)"
     r"\s+\d{1,3}:\d{1,3}(?:\s*[-–]\s*\d{1,3})?", re.I)
 
+
 def enrich_scenes(scenes, preset, topic):
-    """User/LLM script ko bhi preset ki shakal dein (headline/reference/data).
-    Script intelligence: headline, scripture ref, vote numbers, stat,
-    kicker aur highlighter phrase script text se khud nikaale jate hain —
-    team ko sirf script deni hai, pictures/charts tool khud banata hai."""
-    if preset == "general":
-        return scenes
-    numbers = _topic_numbers(topic)
-    number = numbers[0].strip() if numbers else "[NUMBER — FACT CHECK KAREIN]"
+    """Har scene ko saaf headline, key points, panel aur sirf asal
+    numbers/charts do. Placeholder text video mein kabhi nahi jata:
+    source sirf script se, reference sirf script se, vote chart sirf
+    asal vote pattern par."""
+    previous_panel = ""
+    topic_vote = _extract_vote(topic)
     for i, s in enumerate(scenes):
         text = s.get("narration", "")
-        if not s.get("headline"):
-            first = re.split(r"(?<=[.!?])\s", text.strip())[0].strip()
-            s["headline"] = (first[:92] + "…") if len(first) > 92 else \
-                (first or s.get("title", topic))
+        # headline hamesha saaf mukammal phrase
+        raw_head = s.get("headline") or s.get("title") or ""
+        if (not raw_head or len(raw_head.split()) < 3 or
+                raw_head.rstrip().endswith(("…", "...")) or
+                "[" in raw_head):
+            s["headline"] = _clean_headline(text, topic, raw_head)
+        else:
+            s["headline"] = _shorten_phrase(raw_head, max_words=11)
+        s["title"] = s["headline"]
+        if not [b for b in s.get("bullets", []) if b]:
+            s["bullets"] = _key_points(text, s["headline"])
+        s["preset"] = preset
+        # scripture reference sirf script mein ho to
         ref_match = _SCRIPTURE_RE.search(text)
         if ref_match:
             s["reference"] = ref_match.group(0)
-        vote = re.search(r"\d+\s*[-–]\s*\d+", text)
-        if vote:
-            s["big_number"] = vote.group(0).replace(" ", "")
-            s["highlight"] = vote.group(0)
-        stat = re.search(r"\$?[\d,.]+\s*(?:million|billion|pages|votes|seats)",
-                         text, re.I)
-        if stat and not vote:
-            s["big_number"] = stat.group(0).upper()
-            s["highlight"] = stat.group(0)
-            if preset == "politics":
-                s["data_type"] = "big_stat"
-        low = text.lower()
-        if preset == "politics":
-            if "rewind" in low or "yesterday" in low or "one day" in low:
-                s["kicker"] = "REWIND ONE DAY"
-            elif "deadline" in low or "clock" in low or "hours left" in low:
-                s["kicker"] = "THE DEADLINE"; s["data_type"] = "clock"
-            elif "map" in low or "states" in low:
-                s["data_type"] = "map"
-            elif "document" in low or "files" in low or "pages" in low:
-                s.setdefault("data_type", "document")
-            src = re.search(r"[Ss]ource:\s*([^\n.]{3,60})", text)
-            if src:
-                s["source"] = "Source: " + src.group(1).strip()
-        s["preset"] = preset
+        elif s.get("reference") in SCRIPTURE_PLACEHOLDERS:
+            s.pop("reference", None)
+        # source sirf script se
+        src = re.search(r"[Ss]ource:\s*([^\n.]{3,60})", text)
+        if src:
+            s["source"] = "Source: " + src.group(1).strip()
+        elif "verified source" in str(s.get("source", "")):
+            s.pop("source", None)
+        # portrait name sirf script/title mein asal naam ho to
+        if not s.get("portrait_name"):
+            named = re.search(
+                r"\b(President|Senator|Speaker|Governor|Judge|Secretary|"
+                r"Representative)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)",
+                text + " " + (topic or ""))
+            if named:
+                s["portrait_name"] = named.group(2)
+                s["portrait_title"] = named.group(1).upper()
         if preset in ("bible", "warning"):
-            s.setdefault("reference", SCRIPTURE_PLACEHOLDERS[i % len(SCRIPTURE_PLACEHOLDERS)])
-            s.setdefault("kicker", "BIBLICAL WARNING — VERSE CHECK" if preset == "warning" else "TODAY'S PROMISE")
+            s.setdefault("kicker", "A BIBLICAL WARNING" if preset == "warning"
+                         else "TODAY'S PROMISE")
+            if "VERSE CHECK" in str(s.get("kicker", "")):
+                s["kicker"] = "A BIBLICAL WARNING"
         if preset == "politics":
-            s.setdefault("kicker", ["CAPITOL HILL - BREAKING VOTE", "REWIND ONE DAY",
-             "THE NUMBERS", "WASHINGTON, D.C.", "WHAT HAPPENS NEXT",
-             "THE TIMELINE", "BY THE NUMBERS", "THE DEADLINE"][i % 8])
-            s.setdefault("big_number", number)
-            s.setdefault("data_type", ["big_number", "house_dots", "vote_bars", "senate_dots",
-             "map", "clock", "document", "big_stat", "timeline"][i % 9])
-            s.setdefault("highlight", number if number in s.get("headline", "") else "")
-            s.setdefault("source", "Source: [verified source] (date)")
+            vote = _extract_vote(text) or (topic_vote if i == 0 else None)
+            stat = _extract_stat(text)
+            low = text.lower()
+            if vote:
+                s["vote"] = vote
+                s["big_number"] = vote["label"]
+                s["highlight"] = vote["label"]
+                # dots aur bars alternate karo jab vote dobara aaye
+                s["data_type"] = ("house_dots" if vote["chamber"] == "house"
+                                  else "senate_dots")
+            elif stat:
+                s["big_number"] = stat
+                s["highlight"] = stat
+                s["data_type"] = "big_stat"
+                s.pop("vote", None)
+            else:
+                s.pop("vote", None)
+                if "[" in str(s.get("big_number", "")) or _is_year(
+                        str(s.get("big_number", "")).strip()):
+                    s.pop("big_number", None)
+                if re.search(r"\b(deadline|clock|hours left|runs out|expires)\b", low):
+                    s["data_type"] = "clock"
+                elif re.search(r"\b(map|states|across america|nationwide)\b", low):
+                    s["data_type"] = "map"
+                elif re.search(r"\b(document|files?|court|judge|gavel|signed|law)\b", low):
+                    s["data_type"] = "document"
+                elif s.get("data_type") in ("house_dots", "senate_dots",
+                                            "vote_bars", "big_number",
+                                            "big_stat", "seat_dots", None, ""):
+                    s["data_type"] = ["timeline", "map", "document",
+                                      "quote"][i % 4]
+            if not s.get("kicker") or "BREAKING VOTE" in str(s["kicker"]):
+                s["kicker"] = ["WASHINGTON, D.C.", "WHAT HAPPENED",
+                               "THE DETAILS", "THE TIMELINE",
+                               "WHAT COMES NEXT", "ACROSS AMERICA"][i % 6]
+            if s.get("highlight") and s["highlight"].lower() not in \
+                    (s["headline"] + " " + text).lower():
+                s["highlight"] = ""
+        if preset != "politics" and not s.get("data_type"):
+            stat = _extract_stat(text)
+            if stat:
+                s["big_number"] = stat
+                s["data_type"] = "big_stat"
+        # universal visual plan (AI brain fields, rule engine se bhare)
+        theme = STYLE_THEMES.get(preset, STYLE_THEMES["general"])
+        if preset not in ("bible", "warning", "politics"):
+            s.setdefault("kicker", theme["kicker"])
+        if not s.get("image_search_query"):
+            s["image_search_query"] = _visual_query(s, preset, topic)
+        if not s.get("ai_image_prompt"):
+            s["ai_image_prompt"] = (
+                (s.get("headline") or "") + ", " +
+                s["image_search_query"] +
+                ", bright cinematic wide shot, rich detail, clear subject, "
+                "daylight, no text, no words, no watermark, not dark")
+        if not s.get("visual_type"):
+            if s.get("vote") or s.get("data_type") in (
+                    "house_dots", "senate_dots", "vote_bars", "big_stat"):
+                s["visual_type"] = "chart"
+            elif s.get("data_type") == "map":
+                s["visual_type"] = "map"
+            elif s.get("data_type") == "quote":
+                s["visual_type"] = "quote"
+            else:
+                s["visual_type"] = "photo"
+        if s.get("vote"):
+            s["chart_data"] = {"yes": s["vote"]["yes"], "no": s["vote"]["no"],
+                               "chamber": s["vote"]["chamber"]}
+        if not s.get("lower_third"):
+            s["lower_third"] = s.get("portrait_name") or ""
+        s["panel"] = _choose_panel(s, preset, i, previous_panel)
+        previous_panel = s["panel"]
     return scenes
 
 def preset_llm_instruction(preset):
@@ -525,42 +805,273 @@ def preset_llm_instruction(preset):
         "bible": "Style: calm Bible/faith teaching. Hook question, numbered principles/habits, include a scripture reference placeholder in each scene title area, closing encouragement + subscribe CTA. Chapters-friendly scene titles.",
         "warning": "Style: solemn numbered-warning listicle. 'N DANGEROUS things' hook, scripture anchor, numbered warnings, closing prayer/share CTA.",
         "politics": "Style: US politics numbers explainer. Number-led hook, timeline rewind, vote/seat math, what-next paths, open question comment prompt. ONLY use facts/numbers given in the topic; mark anything uncertain as [FACT CHECK].",
+        "documentary": "Style: documentary/history narration. Vivid scenes, timeline, places and people, wonder and evidence.",
+        "finance": "Style: finance/business explainer. Clear numbers only when given, practical lessons, no financial advice promises.",
+        "health": "Style: health/wellness explainer. Practical habits, careful language, no medical diagnosis or cure claims.",
+        "story": "Style: emotional story/motivation. Narrative arc, turning point, lesson, inspiring close.",
+        "general": "Style: engaging general explainer with hook, clear points, example and CTA.",
     }.get(preset, "")
 
 
-def scenes_from_user_script(script, topic, preset="general"):
-    paras = [p.strip() for p in re.split(r"\n\s*\n", script) if p.strip()]
-    per = 55 if preset == "politics" else 75
-    if len(paras) == 1 and len(script.split()) > 90:
-        words = script.split()
-        paras = [" ".join(words[i:i + per]) for i in range(0, len(words), per)]
-    elif len(paras) > 1:
-        # lambe paragraphs ko scene size par todo, chhote jod do
-        # Har paragraph aam tor par apna scene hai (visual variety);
-        # sirf bohat chhote paragraphs aglay ke saath jodte hain, aur
-        # bohat lambe paragraph scene size par toot-te hain.
-        merged, buf = [], ""
-        for para in paras:
-            buf = (buf + " " + para).strip()
-            while len(buf.split()) > per * 1.6:
-                words = buf.split()
-                merged.append(" ".join(words[:per]))
-                buf = " ".join(words[per:])
-            if len(buf.split()) >= 14:
-                merged.append(buf); buf = ""
-        if buf:
-            if merged and len(buf.split()) < 18:
-                merged[-1] += " " + buf
-            else:
-                merged.append(buf)
-        paras = merged or paras
-    scenes = []
-    for i, p in enumerate(paras):
-        first = re.split(r"[.!?]", p)[0].strip()
-        title = (first[:60] + "…") if len(first) > 60 else (first or f"Part {i + 1}")
-        scenes.append({"title": title, "narration": p, "bullets": []})
-    return scenes or builtin_scenes(topic, "", "en", 8)
+# ------------------------------------------------- scene engine (v2.3)
+_ABBREV = ("Mr", "Mrs", "Ms", "Dr", "St", "Sr", "Jr", "Prof", "Sen", "Rep",
+           "Gov", "U.S", "U.S.A", "D.C", "e.g", "i.e", "vs", "No")
 
+def _split_sentences(text):
+    """Sentence-aware split: kabhi jumlay ke beech mein nahi todta.
+    Abbreviations (U.S., Dr.) aur decimals (2.5) mehfooz rehte hain."""
+    text = re.sub(r"\s+", " ", (text or "")).strip()
+    if not text:
+        return []
+    protected = text
+    for ab in _ABBREV:
+        protected = protected.replace(ab + ".", ab + "\u0001")
+    protected = re.sub(r"(\d)\.(\d)", lambda m: m.group(1) + "\u0002" + m.group(2), protected)
+    parts = re.split(r"(?<=[.!?])\s+(?=[\"\u201c'\(\[]?[A-Z0-9])", protected)
+    out = []
+    for part in parts:
+        part = part.replace("\u0001", ".").replace("\u0002", ".").strip()
+        if part:
+            out.append(part)
+    # akhri chhota tukra (masalan "center.") pichlay jumlay mein mila do
+    merged = []
+    for part in out:
+        if merged and len(part.split()) <= 2:
+            merged[-1] = merged[-1].rstrip() + " " + part
+        else:
+            merged.append(part)
+    return merged
+
+def _shorten_phrase(text, max_words=11, min_words=4):
+    """Saaf mukammal phrase: clause boundary par kaato, ellipsis kabhi nahi,
+    ek-lafz headline kabhi nahi."""
+    text = re.sub(r"\s+", " ", (text or "")).strip().strip("\"\u201c\u201d")
+    text = text.rstrip(".!?").strip()
+    words = text.split()
+    if len(words) <= max_words:
+        return text
+    # clause boundaries pehle try karo
+    for sep in (" — ", " – ", "; ", ": ", ", "):
+        if sep in text:
+            head = text.split(sep)[0].strip()
+            if min_words <= len(head.split()) <= max_words:
+                return head
+            if len(head.split()) > max_words:
+                text = head
+                words = text.split()
+                break
+    cut = words[:max_words]
+    # latke hue alfaaz (and/the/of...) aakhir se hata do
+    while len(cut) > min_words and cut[-1].lower().strip(",") in (
+            "and", "the", "a", "an", "of", "to", "in", "on", "for", "with",
+            "but", "or", "that", "when", "while", "because", "so", "than",
+            "is", "are", "was", "were", "be", "been", "it", "its"):
+        cut.pop()
+    return " ".join(cut).rstrip(",;:—–-")
+
+def _clean_headline(narration, topic="", title=""):
+    sentences = _split_sentences(narration)
+    for sent in sentences:
+        if len(sent.split()) >= 4:
+            head = _shorten_phrase(sent, max_words=11)
+            if len(head.split()) >= 4:
+                return head[0].upper() + head[1:]
+    for cand in (title, topic):
+        head = _shorten_phrase(cand or "", max_words=9)
+        if len(head.split()) >= 3:
+            return head[0].upper() + head[1:]
+    return "The Full Story"
+
+
+def _key_points(narration, headline="", count=3):
+    """Scene text se 2-3 saaf key points: pehle jumlay, phir clauses.
+    Box kabhi khaali nahi rehta."""
+    points = []
+    head_low = (headline or "").lower()
+
+    def add(phrase):
+        phrase = _shorten_phrase(phrase, max_words=8, min_words=3)
+        if len(phrase.split()) < 3:
+            return
+        if phrase.lower() == head_low:
+            return
+        if any(phrase.lower() == p.lower() for p in points):
+            return
+        points.append(phrase[0].upper() + phrase[1:])
+
+    for sent in _split_sentences(narration):
+        if _shorten_phrase(sent, max_words=8).lower() not in head_low:
+            add(sent)
+        if len(points) >= count:
+            return points[:count]
+    # clause fallback: commas / and / but par todo
+    for sent in _split_sentences(narration):
+        for clause in re.split(r",\s+|\s+and\s+|\s+but\s+|—", sent):
+            clause = clause.strip(" .!?")
+            if len(clause.split()) >= 3 and \
+                    clause.lower() not in head_low:
+                add(clause)
+            if len(points) >= count:
+                return points[:count]
+    if not points and headline:
+        for clause in re.split(r",\s+|—", headline):
+            if len(clause.split()) >= 3:
+                add(clause)
+    return points[:count]
+
+def _is_year(value):
+    try:
+        return 1900 <= int(value) <= 2099
+    except Exception:
+        return False
+
+_VOTE_CONTEXT = re.compile(
+    r"\b(vote|voted|voting|votes|passed|pass|senate|house|congress|override|"
+    r"tally|approved|rejected|yea|nay|yes|no votes?|in favou?r|against)\b", re.I)
+
+def _extract_vote(text):
+    """Sirf asal vote pattern: '415 to 2', '98-1' vote context ke saath, ya
+    '415 yes, 2 no'. Saal (2020) kabhi vote nahi. House sum<=435,
+    Senate sum<=100, warna chart discard."""
+    text = text or ""
+    m = re.search(r"\b(\d{1,3})\s*(?:yes|yea|in favou?r)\b[^.]{0,40}?"
+                  r"\b(\d{1,3})\s*(?:no|nay|against)\b", text, re.I)
+    if not m:
+        m = re.search(r"\b(\d{1,3})\s*(?:no|nay|against)\b[^.]{0,40}?"
+                      r"\b(\d{1,3})\s*(?:yes|yea|in favou?r)\b", text, re.I)
+        if m:
+            yes, no = int(m.group(2)), int(m.group(1))
+            return _vote_sanity(yes, no, text[max(0, m.start()-90):m.end()+90])
+    if m:
+        return _vote_sanity(int(m.group(1)), int(m.group(2)),
+                            text[max(0, m.start()-90):m.end()+90])
+    for m in re.finditer(r"\b(\d{1,3})\s*(?:to|-|–|:)\s*(\d{1,3})\b", text):
+        yes, no = int(m.group(1)), int(m.group(2))
+        if _is_year(yes) or _is_year(no):
+            continue
+        window = text[max(0, m.start()-90):m.end()+90]
+        # scripture reference (Psalm 27:1) vote nahi hai
+        if re.search(r"\b(psalm|john|romans|isaiah|matthew|proverbs|genesis|"
+                     r"chapter|verse)\b", window, re.I):
+            continue
+        if not _VOTE_CONTEXT.search(window):
+            continue
+        return _vote_sanity(yes, no, window)
+    return None
+
+def _vote_sanity(yes, no, context=""):
+    if yes < 0 or no < 0 or yes + no == 0 or yes + no > 435:
+        return None
+    low = (context or "").lower()
+    if "house" in low:
+        chamber = "house"
+    elif "senate" in low:
+        chamber = "senate"
+    else:
+        chamber = "house" if yes + no > 100 else "senate"
+    if chamber == "senate" and yes + no > 100:
+        return None
+    if chamber == "house" and yes + no > 435:
+        return None
+    return {"yes": yes, "no": no, "chamber": chamber,
+            "label": f"{yes}-{no}"}
+
+def _extract_stat(text):
+    """Big-stat sirf unit wali value: %, million/billion, pages, dollars.
+    Khali saal ya khali number kabhi headline stat nahi."""
+    text = text or ""
+    patterns = [
+        r"\$\s?[\d,.]+\s*(?:billion|million|trillion)?",
+        r"\b[\d,.]+\s*(?:%|percent)\b",
+        r"\b[\d,.]+\s*(?:million|billion|trillion)\s+"
+        r"(?:pages|dollars|people|jobs|homes|families|workers|documents|files)\b",
+        r"\b[\d,]{4,}\s+(?:pages|documents|files|jobs|people)\b",
+    ]
+    for pattern in patterns:
+        m = re.search(pattern, text, re.I)
+        if m:
+            value = re.sub(r"\s+", " ", m.group(0)).strip()
+            num = re.search(r"[\d,.]+", value)
+            if num and _is_year(num.group(0).replace(",", "")) and \
+                    not re.search(r"[%$]|million|billion|pages", value, re.I):
+                continue
+            return value.upper()
+    return ""
+
+
+
+def scenes_from_user_script(script, topic, preset="general"):
+    """Sentence-aware scene splitting, asal order bilkul mehfooz.
+    Intro pehle, jumla kabhi beech mein nahi toot-ta, chhota tukra
+    (masalan 'center.') pichlay scene mein mil jata hai."""
+    paras = [p.strip() for p in re.split(r"\n\s*\n", script or "") if p.strip()]
+    if not paras:
+        return builtin_scenes(topic, "", "en", 8, preset)
+    target = 20 if preset == "politics" else 26
+    maximum = 36 if preset == "politics" else 44
+    minimum = 12
+    chunks = []
+    current = []
+
+    def words_of(sentences):
+        return sum(len(x.split()) for x in sentences)
+
+    def flush():
+        nonlocal current
+        if current:
+            chunks.append(" ".join(current))
+            current = []
+
+    def add_long_sentence(sentence):
+        """Bohat lamba jumla clause boundaries par todo, tukra orphan nahi."""
+        pieces = re.split(r"(?<=,)\s+|(?<=;)\s+|\s+(?=and\b)|\s+(?=but\b)",
+                          sentence)
+        buf = ""
+        for piece in pieces:
+            trial = (buf + " " + piece).strip()
+            if len(trial.split()) > maximum and len(buf.split()) >= minimum:
+                chunks.append(buf)
+                buf = piece
+            else:
+                buf = trial
+        if buf:
+            if chunks and len(buf.split()) < minimum:
+                chunks[-1] = chunks[-1].rstrip() + " " + buf
+            else:
+                chunks.append(buf)
+
+    for para_index, para in enumerate(paras):
+        sentences = _split_sentences(para)
+        is_intro = para_index == 0 and re.search(
+            r"\b(welcome|hi,? i'?m|hello|thanks for (joining|watching))\b",
+            para, re.I)
+        for sentence in sentences:
+            if len(sentence.split()) > maximum:
+                flush()
+                add_long_sentence(sentence)
+                continue
+            if current and words_of(current) >= target:
+                flush()
+            current.append(sentence)
+            if words_of(current) >= maximum:
+                flush()
+        # paragraph khatam: intro apna scene, warna kaafi alfaaz hon to band
+        if is_intro and current:
+            flush()
+        elif current and words_of(current) >= minimum:
+            flush()
+    flush()
+    # aakhri chhota scene pichlay mein mila do
+    if len(chunks) > 1 and len(chunks[-1].split()) < minimum:
+        chunks[-2] = chunks[-2].rstrip() + " " + chunks[-1]
+        chunks.pop()
+    scenes = []
+    for i, text in enumerate(chunks):
+        headline = _clean_headline(text, topic)
+        scenes.append({"title": headline, "headline": headline,
+                       "narration": text,
+                       "bullets": _key_points(text, headline)})
+    return scenes or builtin_scenes(topic, "", "en", 8, preset)
 
 def _http_json(url, payload, headers, timeout=90):
     req = urllib.request.Request(
@@ -570,60 +1081,168 @@ def _http_json(url, payload, headers, timeout=90):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def llm_scenes(topic, niche, language, target_minutes, log, preset="general"):
-    """Optional free-tier LLM script using the user's OWN key from .env."""
+
+def _llm_call(prompt, log):
+    """Gemini (pehle) ya Groq free tier, user ki apni key .env se.
+    Fail ho to None — caller rule engine par fallback karega."""
     load_env()
-    lang_name = {"en": "English", "es": "Spanish", "de": "German"}.get(language, "English")
-    count = max(4, min(50, round(target_minutes * 2)))
-    prompt = (
-        f"Write a YouTube video script in {lang_name} about: {topic}. "
-        f"Niche: {niche or 'general'}. Target length {target_minutes} minutes. "
-        f"Return ONLY valid JSON: a list of exactly {count} scenes, each "
-        '{"title": "short scene title", "narration": "70-85 words spoken text", '
-        '"bullets": ["3 short on-screen bullets"]}. '
-        "First scene is a strong hook, last scene is a call to action. No markdown. "
-        + preset_llm_instruction(preset)
-    )
-    text = None
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     try:
         if gemini_key:
             model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-            log(f"Script: Gemini free tier ({model}) use ho raha hai…")
+            log(f"AI brain: Gemini free tier ({model}) use ho raha hai…")
             data = _http_json(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                {"contents": [{"parts": [{"text": prompt}]}]},
+                {"contents": [{"parts": [{"text": prompt}]}],
+                 "generationConfig": {"responseMimeType": "application/json",
+                                      "temperature": 0.6}},
                 {"x-goog-api-key": gemini_key})
-            text = data["candidates"][0]["content"]["parts"][0]["text"]
-        elif groq_key:
+            return data["candidates"][0]["content"]["parts"][0]["text"]
+        if groq_key:
             model = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
-            log(f"Script: Groq free tier ({model}) use ho raha hai…")
+            log(f"AI brain: Groq free tier ({model}) use ho raha hai…")
             data = _http_json(
                 "https://api.groq.com/openai/v1/chat/completions",
-                {"model": model, "messages": [{"role": "user", "content": prompt}],
-                 "temperature": 0.7},
+                {"model": model,
+                 "messages": [{"role": "user", "content": prompt}],
+                 "temperature": 0.6},
                 {"Authorization": f"Bearer {groq_key}"})
-            text = data["choices"][0]["message"]["content"]
-    except Exception as exc:  # quota / network / bad key -> honest fallback
-        log(f"LLM script fail ({exc}). Built-in basic mode use ho raha hai.")
-        return None
+            return data["choices"][0]["message"]["content"]
+    except Exception as exc:
+        log(f"AI brain fail ({exc}). Rule engine use ho raha hai.")
+    return None
+
+def _parse_json_list(text):
     if not text:
         return None
     match = re.search(r"\[.*\]", text, re.S)
     if not match:
-        log("LLM response parse nahi hua. Built-in basic mode use ho raha hai.")
         return None
     try:
-        scenes = json.loads(match.group(0))
-        scenes = [s for s in scenes if s.get("narration")]
-        for s in scenes:
-            s.setdefault("title", topic)
-            s.setdefault("bullets", [])
-        return scenes or None
+        data = json.loads(match.group(0))
+        return data if isinstance(data, list) else None
     except Exception:
-        return None
+        # trailing commas jaisi aam ghaltiyan saaf karke dobara try
+        try:
+            cleaned = re.sub(r",\s*([\]}])", r"\1", match.group(0))
+            data = json.loads(cleaned)
+            return data if isinstance(data, list) else None
+        except Exception:
+            return None
 
+def llm_scene_plan(script, topic, niche, language, target_minutes, log,
+                   preset="general"):
+    """AI BRAIN: script ko samajh kar per-scene visual plan banao.
+    Script di ho to narration bilkul wohi rakho (order + alfaaz), sirf
+    scenes/headlines/visuals plan karo. Script na ho to pehle poori
+    script likho, phir plan. Koi key/fail = None (rule fallback)."""
+    load_env()
+    if not (os.environ.get("GEMINI_API_KEY", "").strip() or
+            os.environ.get("GROQ_API_KEY", "").strip()):
+        return None
+    lang_name = {"en": "English", "es": "Spanish",
+                 "de": "German"}.get(language, "English")
+    scene_words = 20 if preset == "politics" else 26
+    if script:
+        words = len(script.split())
+        count = max(3, min(80, round(words / scene_words)))
+        task = (
+            "You are a professional YouTube video editor. Split the script "
+            "below into scenes IN THE ORIGINAL ORDER. Keep narration_text "
+            "EXACTLY as written (do not rewrite, do not reorder, intro "
+            "first). Never split a sentence in the middle. "
+            f"About {count} scenes, each roughly {scene_words} words.\n\n"
+            f"SCRIPT:\n{script[:60000]}\n")
+    else:
+        total_words = int(target_minutes * WORDS_PER_MINUTE.get(language, 145))
+        count = max(5, min(80, round(total_words / scene_words)))
+        task = (
+            f"Write a complete YouTube video script in {lang_name} about: "
+            f"{topic}. Niche: {niche or 'general'}. Target "
+            f"{target_minutes} minutes (about {total_words} spoken words). "
+            f"Split it into about {count} scenes of roughly "
+            f"{scene_words} words each. Strong hook first, call to action "
+            "last. Only use facts you are confident about; never invent "
+            "vote counts, dates or statistics.\n")
+    prompt = task + (
+        "\nReturn ONLY a valid JSON list. Each item exactly: "
+        '{"narration_text": "spoken words for this scene", '
+        '"headline": "complete short headline, 4-10 words, no ellipsis", '
+        '"visual_type": "photo|ai_image|chart|map|quote|title", '
+        '"image_search_query": "3-6 word stock photo search", '
+        '"ai_image_prompt": "detailed image prompt, cinematic, no text", '
+        '"chart_data": {"yes": 0, "no": 0, "chamber": "house|senate"} or null, '
+        '"lower_third": "person name or empty string", '
+        '"bullets": ["2-3 short key points"]}. '
+        "chart_data ONLY when the narration contains a real explicit vote "
+        "count; years are never chart data. No markdown, JSON only. "
+        + preset_llm_instruction(preset))
+    raw = _llm_call(prompt, log)
+    plan = _parse_json_list(raw)
+    if not plan:
+        if raw:
+            log("AI plan parse nahi hua. Rule engine use ho raha hai.")
+        return None
+    scenes = []
+    for item in plan:
+        if not isinstance(item, dict):
+            continue
+        narration = str(item.get("narration_text") or
+                        item.get("narration") or "").strip()
+        if len(narration.split()) < 3:
+            continue
+        scene = {"narration": narration,
+                 "headline": _shorten_phrase(
+                     str(item.get("headline") or item.get("title") or ""),
+                     max_words=11),
+                 "visual_type": str(item.get("visual_type") or "photo").lower(),
+                 "image_search_query": str(
+                     item.get("image_search_query") or "")[:90],
+                 "ai_image_prompt": str(item.get("ai_image_prompt") or "")[:400],
+                 "lower_third": str(item.get("lower_third") or "")[:60],
+                 "bullets": [str(b)[:70] for b in item.get("bullets", [])
+                             if b][:3]}
+        if scene["visual_type"] not in ("photo", "ai_image", "chart", "map",
+                                        "quote", "title"):
+            scene["visual_type"] = "photo"
+        chart = item.get("chart_data")
+        if isinstance(chart, dict) and chart.get("yes") is not None:
+            try:
+                vote = _vote_sanity(int(chart["yes"]), int(chart.get("no", 0)),
+                                    str(chart.get("chamber", "")))
+            except Exception:
+                vote = None
+            # chart sirf tab jab narration mein asal vote bhi mojood ho
+            if vote and _extract_vote(narration):
+                scene["vote"] = vote
+                scene["chart_data"] = chart
+                scene["data_type"] = ("house_dots" if vote["chamber"] == "house"
+                                      else "senate_dots")
+                scene["big_number"] = vote["label"]
+        if len(scene["headline"].split()) < 3:
+            scene["headline"] = _clean_headline(narration, topic)
+        scene["title"] = scene["headline"]
+        scenes.append(scene)
+    if not scenes:
+        return None
+    if script:
+        # narration asal script se milti hai ya nahi — warna fallback
+        def word_set(t):
+            return set(re.findall(r"[a-z0-9']+", t.lower()))
+        original = word_set(script)
+        planned = word_set(" ".join(x["narration"] for x in scenes))
+        overlap = len(original & planned) / max(1, len(original))
+        if overlap < 0.65:
+            log("AI plan script se match nahi hua. Rule engine use ho raha hai.")
+            return None
+    log(f"AI brain scene plan tayyar — {len(scenes)} scenes.")
+    return scenes
+
+def llm_scenes(topic, niche, language, target_minutes, log, preset="general"):
+    """Title-only mode: AI pehle script likhta hai, phir scene plan."""
+    return llm_scene_plan("", topic, niche, language, target_minutes, log,
+                          preset)
 
 # ------------------------------------------------------------------- images
 def gradient_image(w, h, color, variant=0):
@@ -664,14 +1283,169 @@ def darken(img, alpha=120):
     return Image.blend(img, overlay, alpha / 255)
 
 
-def draw_scene_card(scene, index, total, topic, channel, color, ref_image=None, preset="general", reveal=2):
+
+
+def _kinetic_words(text, progress):
+    """Headline alfaaz staggered reveal: progress par kitne alfaaz dikhein."""
+    words = (text or "").split()
+    if progress >= 1 or not words:
+        return text
+    shown = max(1, int(math.ceil(len(words) * progress)))
+    return " ".join(words[:shown])
+
+def _particles(img, seed=0, count=70):
+    """Faith/story ke liye narm dust/particle overlay."""
+    draw = ImageDraw.Draw(img, "RGBA")
+    rng = random.Random(1000 + seed)
+    for _ in range(count):
+        x, y = rng.uniform(0, img.width), rng.uniform(0, img.height)
+        r = rng.uniform(2, 6)
+        draw.ellipse([x - r, y - r, x + r, y + r],
+                     fill=(255, 230, 170, rng.randint(50, 150)))
+    return img
+
+def _draw_universal_scene(scene, index, total, topic, channel, preset,
+                          ref_image=None, reveal=2, progress=1.0):
+    """Universal full-bleed picture scene: gradient, kicker chip, bara
+    headline, key points / lower-third, chart-map-quote overlay card.
+    Documentary/Finance/Health/Story/General sab isi engine par,
+    theme rang + typography badal jati hai."""
+    W, H = 1920, 1080
+    theme = STYLE_THEMES.get(preset, STYLE_THEMES["general"])
+    accent = theme["accent"]
+    picture = ref_image or scene.get("picture") or ""
+    img = None
+    if picture and Path(picture).exists():
+        try:
+            img = cover_crop(Image.open(picture), W, H)
+        except Exception:
+            img = None
+    if img is None:
+        raw = _load_panel(scene.get("panel") or
+                          _choose_panel(scene, preset, index))
+        img = cover_crop(raw, W, H) if raw is not None else \
+            gradient_image(W, H, accent, variant=index)
+    # cinematic gradients: left + bottom
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    for x in range(0, 1300, 10):
+        od.rectangle([x, 0, x + 10, H],
+                     fill=(8, 10, 18, int(165 * (1 - x / 1300))))
+    for y in range(H - 520, H, 10):
+        od.rectangle([0, y, W, y + 10],
+                     fill=(8, 10, 18, int(190 * (y - (H - 520)) / 520)))
+    img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+    draw = ImageDraw.Draw(img, "RGBA")
+    # top: kicker chip + counter + channel
+    kicker = (scene.get("kicker") or theme["kicker"]).upper()[:42]
+    if progress < 1:
+        kicker = kicker[:max(1, int(len(kicker) * progress))]
+    kf = font_style(34, "condensed")
+    kw = draw.textlength(kicker, font=kf) + 56
+    draw.rounded_rectangle([72, 56, 72 + kw, 122], radius=16,
+                           fill=accent + (255,))
+    draw.text((100, 70), kicker, font=kf, fill=(255, 255, 255))
+    counter = f"{index + 1:02d} / {total:02d}"
+    draw.rounded_rectangle([W - 228, 56, W - 72, 122], radius=16,
+                           fill=(8, 10, 18, 190))
+    draw.text((W - 204, 70), counter, font=font_style(32, "sans"),
+              fill=(255, 255, 255))
+    name = _display_channel(channel)
+    if name:
+        nf = font_style(32, "condensed")
+        draw.text((W - 72 - draw.textlength(name.upper(), font=nf), 140),
+                  name.upper()[:36], font=nf, fill=(255, 255, 255))
+    # headline lower-left, bara aur saaf
+    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress)
+    has_overlay = reveal >= 1 and (
+        scene.get("vote") or scene.get("data_type") in
+        ("house_dots", "senate_dots", "vote_bars", "big_stat", "map",
+         "clock", "document", "timeline", "quote") or
+        scene.get("visual_type") in ("chart", "map", "quote"))
+    head_w = 980 if has_overlay else 1500
+    fnt, lines = _fit_font(draw, headline, head_w, 330, theme["font"], 96,
+                           min_size=50)
+    y = H - 150 - len(lines[:3]) * int(fnt.size * 1.16) - 190
+    draw.rectangle([72, y - 26, 72 + 120, y - 14], fill=accent + (255,))
+    for line in lines[:3]:
+        draw.text((72, y), line, font=fnt, fill=(255, 255, 255),
+                  stroke_width=2, stroke_fill=(0, 0, 0))
+        y += int(fnt.size * 1.16)
+    # key points / lower-third build-in (reveal>=1)
+    if reveal >= 1:
+        points = [b for b in scene.get("bullets", []) if b][:3] or \
+            _key_points(scene.get("narration", ""), headline)
+        py = y + 18
+        for point in points[:2]:
+            draw.ellipse([78, py + 13, 96, py + 31], fill=accent + (255,))
+            pf, plines = _fit_font(draw, str(point), head_w - 60, 60,
+                                   "sans", 42, min_size=32, bold=False)
+            for line in plines[:1]:
+                draw.text((116, py), line, font=pf, fill=(240, 242, 248))
+            py += 58
+        lower = str(scene.get("lower_third") or
+                    scene.get("portrait_name") or "").strip()
+        if lower:
+            lf = font_style(40, "condensed")
+            lw = draw.textlength(lower.upper(), font=lf) + 64
+            slide = int((1 - progress) * -420)
+            draw.rounded_rectangle([72 + slide, H - 132, 72 + lw + slide, H - 58], radius=14,
+                                   fill=(255, 255, 255, 242))
+            draw.rectangle([72 + slide, H - 132, 86 + slide, H - 58], fill=accent + (255,))
+            draw.text((104 + slide, H - 114), lower.upper()[:40], font=lf,
+                      fill=(18, 18, 20))
+    # overlay card right (chart/map/quote) — sirf asal data par
+    if has_overlay:
+        card = (1130, 210, 1848, 760)
+        draw.rounded_rectangle(card, radius=22, fill=(255, 255, 255, 246),
+                               outline=(60, 60, 66), width=3)
+        inner = (card[0] + 38, card[1] + 32, card[2] - 38, card[3] - 26)
+        dtype = scene.get("data_type") or scene.get("visual_type")
+        pair = _vote_pair(topic, scene)
+        if dtype in ("house_dots", "senate_dots", "vote_bars", "chart") and pair:
+            if dtype == "senate_dots" or (scene.get("vote") or {}).get(
+                    "chamber") == "senate":
+                _dot_grid(draw, inner, 100, pair[0], pair[1], 25,
+                          "SENATE — 100 SEATS", "2/3 NEEDED: 67", progress)
+            elif dtype == "vote_bars":
+                _vote_bars(draw, inner, topic, scene, progress)
+            else:
+                _dot_grid(draw, inner, 435, pair[0], pair[1], 45,
+                          "HOUSE — 435 SEATS", "2/3 NEEDED TO OVERRIDE: 290", progress)
+        elif dtype == "map":
+            _map_card(draw, inner, progress)
+        elif dtype == "clock":
+            _clock_card(draw, inner, scene, progress)
+        elif dtype == "document":
+            _document_card(draw, inner, scene, progress)
+            draw = ImageDraw.Draw(img, "RGBA")
+        elif dtype == "timeline":
+            _timeline_card(draw, inner, progress)
+        elif dtype == "big_stat" and scene.get("big_number"):
+            if re.search(r"%|percent", str(scene["big_number"]), re.I):
+                _donut_card(draw, inner, scene, progress)
+            else:
+                _big_stat_card(draw, inner, scene, progress)
+        else:
+            _quote_card(draw, inner, scene, progress)
+    if preset == "story" and scene.get("vfx", True):
+        img = _particles(img, seed=index + 40)
+    draw = ImageDraw.Draw(img, "RGBA")
+    _progress(draw, W, H, index, total, accent)
+    return img
+
+def draw_scene_card(scene, index, total, topic, channel, color, ref_image=None, preset="general", reveal=2, progress=1.0):
     """1920x1080 scene card. Preset ke hisaab se layout badalta hai."""
     if preset == "bible":
-        return _draw_bible_scene(scene, index, total, topic, channel, ref_image)
+        return _draw_bible_scene(scene, index, total, topic, channel, ref_image, progress)
     if preset == "warning":
-        return _draw_warning_scene(scene, index, total, topic, channel, ref_image)
+        return _draw_warning_scene(scene, index, total, topic, channel, ref_image, progress)
     if preset == "politics":
-        return _draw_politics_scene(scene, index, total, topic, channel, ref_image, reveal=reveal)
+        return _draw_politics_scene(scene, index, total, topic, channel, ref_image, reveal=reveal, progress=progress)
+    if preset in ("general", "documentary", "finance", "health", "story"):
+        return _draw_universal_scene(scene, index, total, topic, channel,
+                                     preset, ref_image, reveal=reveal,
+                                     progress=progress)
     W, H = 1920, 1080
     if ref_image:
         img = darken(cover_crop(Image.open(ref_image), W, H), 105)
@@ -682,7 +1456,7 @@ def draw_scene_card(scene, index, total, topic, channel, color, ref_image=None, 
     # Top bar: channel + scene counter
     draw.rectangle([0, 0, W, 86], fill=(0, 0, 0, 120))
     draw.rectangle([0, 86, W, 92], fill=color + (255,))
-    draw.text((56, 24), (channel or BRAND).upper()[:48], font=font(34), fill=(255, 255, 255))
+    draw.text((56, 24), (_display_channel(channel) or topic).upper()[:48], font=font(34), fill=(255, 255, 255))
     counter = f"{index + 1:02d} / {total:02d}"
     tw = draw.textlength(counter, font=font(34))
     draw.text((W - 56 - tw, 24), counter, font=font(34), fill=(255, 255, 255))
@@ -861,150 +1635,181 @@ def _progress(draw, W, H, index, total, color):
     draw.rectangle([0, H - 10, W, H], fill=(0, 0, 0, 40))
     draw.rectangle([0, H - 10, int(W * (index + 1) / max(total, 1)), H], fill=color + (255,))
 
-def _draw_bible_scene(scene, index, total, topic, channel, ref_image=None):
+
+def _draw_bible_scene(scene, index, total, topic, channel, ref_image=None, progress=1.0):
+    """Full-bleed AI panel + parchment text card + character sprite.
+    Har scene panel badalta hai, frame bhara hua, placeholder kuch nahi."""
     W, H = 1920, 1080
-    img = _parchment(W, H)
+    panel = None
+    if ref_image:
+        panel = cover_crop(Image.open(ref_image), W, H)
+    else:
+        raw = _load_panel(scene.get("panel") or
+                          _choose_panel(scene, "bible", index))
+        if raw is not None:
+            panel = cover_crop(raw, W, H)
+    img = panel if panel is not None else _parchment(W, H)
+    # left soft dark wash taake text card saaf parha jaye
+    wash = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    wd = ImageDraw.Draw(wash)
+    for x in range(0, 1180, 8):
+        alpha = int(120 * (1 - x / 1180))
+        wd.rectangle([x, 0, x + 8, H], fill=(30, 22, 12, alpha))
+    img = Image.alpha_composite(img.convert("RGBA"), wash).convert("RGB")
     draw = ImageDraw.Draw(img, "RGBA")
     navy, red, brown = (24, 42, 92), (196, 30, 42), (110, 82, 48)
-    # left: illustrated panel
-    panel = _illustrated_panel(820, 820, variant=index, ref_image=ref_image)
-    _paste_rounded(img, panel, (64, 96, 884, 916), radius=40)
-    draw = ImageDraw.Draw(img, "RGBA")
-    # right: kicker + huge handwritten headline
-    x = 960
-    draw.text((x, 110), (scene.get("kicker") or "TODAY'S PROMISE")[:44],
-              font=font_style(34, "sans"), fill=red)
-    draw.rectangle([x, 162, x + 180, 172], fill=red + (255,))
-    headline = scene.get("headline") or scene.get("title") or topic
-    fnt, lines = _fit_font(draw, headline, 880, 470, "hand", 118)
-    y = 205
-    for line in lines:
+    # parchment card left
+    card = (64, 84, 1010, 996)
+    draw.rounded_rectangle(card, radius=36, fill=(250, 241, 218, 244),
+                           outline=(214, 190, 145, 255), width=4)
+    x = 124
+    draw.text((x, 140), (scene.get("kicker") or "TODAY'S PROMISE")[:40],
+              font=font_style(36, "condensed"), fill=red)
+    draw.rectangle([x, 196, x + 190, 207], fill=red + (255,))
+    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress)
+    fnt, lines = _fit_font(draw, headline, 800, 430, "hand", 104, min_size=52)
+    y = 238
+    for line in lines[:4]:
         draw.text((x, y), line, font=fnt, fill=navy)
-        y += int(fnt.size * 1.18)
-    # scripture reference pill
+        y += int(fnt.size * 1.16)
     ref = scene.get("reference") or ""
     if ref:
-        rf = font_style(46, "serif")
-        rw = draw.textlength(ref, font=rf) + 64
-        draw.rounded_rectangle([x, y + 26, x + rw, y + 118], radius=46,
-                               fill=(255, 252, 240, 235), outline=brown + (255,), width=3)
-        draw.text((x + 32, y + 42), ref, font=rf, fill=brown)
-        y += 150
-    bullets = [b for b in scene.get("bullets", []) if b][:3]
-    y += 18
-    for b in bullets:
-        draw.ellipse([x + 4, y + 14, x + 24, y + 34], fill=red + (255,))
-        draw.text((x + 44, y), str(b)[:52], font=font_style(42, "sans", bold=False), fill=(52, 44, 34))
-        y += 60
-    # channel + counter top-right, small caption line bottom
-    meta = f"{(channel or BRAND)[:30]}   {index + 1:02d}/{total:02d}"
-    draw.text((W - 64 - draw.textlength(meta, font=font_style(30, "sans")), 36),
-              meta, font=font_style(30, "sans"), fill=brown)
-    cap = _caption_line(scene)
-    draw.rectangle([0, H - 92, W, H], fill=(60, 44, 24, 215))
-    cf, clines = _fit_font(draw, cap, 1760, 64, "hand", 40, min_size=28)
-    if clines:
-        draw.text((72, H - 74), clines[0], font=cf, fill=(255, 246, 224))
+        rf = font_style(48, "serif")
+        rw = draw.textlength(ref, font=rf) + 68
+        draw.rounded_rectangle([x, y + 22, x + rw, y + 116], radius=47,
+                               fill=(255, 252, 240, 255),
+                               outline=brown + (255,), width=3)
+        draw.text((x + 34, y + 40), ref, font=rf, fill=brown)
+        y += 152
+    y = max(y + 30, 640)
+    points = [b for b in scene.get("bullets", []) if b][:3] or \
+        _key_points(scene.get("narration", ""), headline)
+    for b in points:
+        draw.ellipse([x + 4, y + 16, x + 26, y + 38], fill=red + (255,))
+        bf, blines = _fit_font(draw, str(b), 760, 92, "sans", 46,
+                               min_size=34, bold=False)
+        for line in blines[:2]:
+            draw.text((x + 50, y), line, font=bf, fill=(52, 44, 34))
+            y += int(bf.size * 1.18)
+        y += 20
+        if y > 920:
+            break
+    # character sprite right side, panel ke upar (har doosray scene mein
+    # worried/robed alternate taake monotony na ho)
+    sprite = "robed" if index % 2 == 0 else "worried"
+    _paste_sprite(img, sprite, 1560, 1040, 760 if sprite == "robed" else 620, 1)
+    draw = ImageDraw.Draw(img, "RGBA")
+    name = _display_channel(channel)
+    if name:
+        draw.rounded_rectangle([64, 24, 64 + draw.textlength(
+            name.upper(), font=font_style(30, "condensed")) + 44, 76],
+            radius=14, fill=(30, 22, 12, 190))
+        draw.text((86, 34), name.upper()[:36],
+                  font=font_style(30, "condensed"), fill=(255, 246, 224))
+    counter = f"{index + 1:02d} / {total:02d}"
+    draw.rounded_rectangle([W - 220, 24, W - 64, 76], radius=14,
+                           fill=(30, 22, 12, 190))
+    draw.text((W - 196, 34), counter, font=font_style(30, "sans"),
+              fill=(255, 246, 224))
     _progress(draw, W, H, index, total, red)
     return img
 
-def _draw_warning_scene(scene, index, total, topic, channel, ref_image=None):
+
+def _draw_warning_scene(scene, index, total, topic, channel, ref_image=None, progress=1.0):
+    """Dark panel background + beige text card + red-robed/worried sprites."""
     W, H = 1920, 1080
-    img = _parchment(W, H, base=(238, 228, 205), edge=(205, 188, 152))
+    if ref_image:
+        img = darken(cover_crop(Image.open(ref_image), W, H), 70)
+    else:
+        raw = _load_panel(scene.get("panel") or
+                          _choose_panel(scene, "warning", index))
+        img = darken(cover_crop(raw, W, H), 78) if raw is not None else \
+            _parchment(W, H, base=(238, 228, 205), edge=(205, 188, 152))
     draw = ImageDraw.Draw(img, "RGBA")
     ink, red = (52, 42, 34), (196, 30, 42)
-    # left: kicker, big text, bullets
-    x = 92
-    kicker = (scene.get("kicker") or "BIBLICAL WARNING")[:38]
-    kf = font_style(34, "condensed")
-    draw.rectangle([x, 92, x + draw.textlength(kicker, font=kf) + 52, 158], fill=red + (255,))
-    draw.text((x + 26, 106), kicker, font=kf, fill=(255, 255, 255))
-    headline = scene.get("headline") or scene.get("title") or topic
-    fnt, lines = _fit_font(draw, headline.upper(), 1020, 430, "condensed", 116)
-    y = 196
-    for line in lines:
+    card = (64, 84, 1120, 996)
+    draw.rounded_rectangle(card, radius=36, fill=(243, 234, 210, 246),
+                           outline=(205, 188, 152, 255), width=4)
+    x = 124
+    kicker = (scene.get("kicker") or "A BIBLICAL WARNING")[:38]
+    kf = font_style(36, "condensed")
+    draw.rectangle([x, 140, x + draw.textlength(kicker, font=kf) + 56, 208],
+                   fill=red + (255,))
+    draw.text((x + 28, 154), kicker, font=kf, fill=(255, 255, 255))
+    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress)
+    fnt, lines = _fit_font(draw, headline.upper(), 920, 420, "condensed",
+                           104, min_size=52)
+    y = 246
+    for line in lines[:4]:
         draw.text((x, y), line, font=fnt, fill=ink)
-        y += int(fnt.size * 1.14)
+        y += int(fnt.size * 1.13)
     ref = scene.get("reference") or ""
     if ref:
-        draw.text((x, y + 16), ref, font=font_style(50, "serif"), fill=red)
-        y += 92
-    y += 22
-    for b in [b for b in scene.get("bullets", []) if b][:3]:
-        draw.text((x, y), "✕", font=font_style(44, "sans"), fill=red)
-        draw.text((x + 58, y + 2), str(b)[:50], font=font_style(44, "sans", bold=False), fill=ink)
-        y += 66
-    # right: sketch scene (reference image faint panel ya stick figures)
-    if ref_image:
-        panel = darken(cover_crop(Image.open(ref_image), 620, 700), 30)
-        _paste_rounded(img, panel, (1230, 150, 1850, 850), radius=28)
-        draw = ImageDraw.Draw(img, "RGBA")
-    else:
-        # AI illustrated characters: laal robe wala + pareshan aadmi
-        if not _paste_sprite(img, "red_robed", 1580, 960, 800, 1):
-            poses = ["sad", "warn", "point", "pray"]
-            _stick_figure(draw, 1540, 540, s=1.18, pose=poses[index % 4], color=ink)
-        if not _paste_sprite(img, "worried", 1245, 960, 520, 1):
-            _stick_figure(draw, 1245, 640, s=0.72, pose="sad", color=(96, 82, 66))
-        draw = ImageDraw.Draw(img, "RGBA")
-        # red warning triangle
-        tx, ty = 1170, 215
-        draw.polygon([(tx, ty - 78), (tx - 82, ty + 62), (tx + 82, ty + 62)],
-                     outline=red, width=14)
-        draw.text((tx - 13, ty - 34), "!", font=font_style(84, "condensed"), fill=red)
-    # watermark bottom-centre + logo bottom-left (har scene mein)
-    wm = (channel or BRAND)[:40]
-    wf = font_style(40, "serif")
-    draw.text(((W - draw.textlength(wm, font=wf)) / 2, H - 78), wm, font=wf,
-              fill=(110, 92, 66, 200))
-    avatar = BASE_DIR / "assets" / "avatar.png"
-    if avatar.exists():
-        try:
-            av = Image.open(avatar).convert("RGBA").resize((104, 104), Image.LANCZOS)
-            mask = Image.new("L", (104, 104), 0)
-            ImageDraw.Draw(mask).ellipse([0, 0, 104, 104], fill=255)
-            img.paste(av, (56, H - 150), mask)
-            ImageDraw.Draw(img, "RGBA").ellipse([56, H - 150, 160, H - 46],
-                                                outline=red + (255,), width=5)
-        except Exception:
-            pass
+        draw.text((x, y + 14), ref, font=font_style(52, "serif"), fill=red)
+        y += 96
+    y = max(y + 26, 660)
+    points = [b for b in scene.get("bullets", []) if b][:3] or \
+        _key_points(scene.get("narration", ""), headline)
+    for b in points:
+        draw.text((x, y), "✕", font=font_style(46, "sans"), fill=red)
+        bf, blines = _fit_font(draw, str(b), 850, 92, "sans", 46,
+                               min_size=34, bold=False)
+        for line in blines[:2]:
+            draw.text((x + 62, y + 2), line, font=bf, fill=ink)
+            y += int(bf.size * 1.18)
+        y += 20
+        if y > 920:
+            break
+    # characters right side
+    if not _paste_sprite(img, "red_robed", 1620, 1050, 830, 1):
+        _stick_figure(ImageDraw.Draw(img, "RGBA"), 1620, 560, s=1.2,
+                      pose="point", color=ink)
+    _paste_sprite(img, "worried", 1245, 1050, 540, 1)
     draw = ImageDraw.Draw(img, "RGBA")
+    tx, ty = 1180, 190
+    draw.polygon([(tx, ty - 78), (tx - 82, ty + 62), (tx + 82, ty + 62)],
+                 outline=red, width=14, fill=(243, 234, 210, 220))
+    draw.text((tx - 13, ty - 36), "!", font=font_style(84, "condensed"),
+              fill=red)
+    name = _display_channel(channel)
+    if name:
+        wf = font_style(38, "serif")
+        draw.rounded_rectangle(
+            [(W - draw.textlength(name, font=wf)) / 2 - 28, H - 84,
+             (W + draw.textlength(name, font=wf)) / 2 + 28, H - 22],
+            radius=14, fill=(30, 22, 12, 200))
+        draw.text(((W - draw.textlength(name, font=wf)) / 2, H - 74), name,
+                  font=wf, fill=(255, 246, 224))
     counter = f"{index + 1:02d} / {total:02d}"
-    draw.text((W - 70 - draw.textlength(counter, font=font_style(34, "sans")), 44),
-              counter, font=font_style(34, "sans"), fill=ink)
+    draw.rounded_rectangle([W - 220, 24, W - 64, 76], radius=14,
+                           fill=(30, 22, 12, 190))
+    draw.text((W - 196, 34), counter, font=font_style(30, "sans"),
+              fill=(255, 246, 224))
     _progress(draw, W, H, index, total, red)
     return img
 
-def _vote_bars(draw, box, topic, scene):
+def _vote_bars(draw, box, topic, scene, progress=1.0):
     x0, y0, x1, y1 = box
-    nums = []
-    vote = re.search(r"(\d+)\s*[-–]\s*(\d+)", topic or "")
-    if vote:
-        nums = [float(vote.group(1)), float(vote.group(2))]
-    for raw in ([] if nums else _topic_numbers(topic)[:2]):
-        try:
-            nums.append(float(raw.replace("$", "").replace(",", "").rstrip("BMKbm")))
-        except Exception:
-            pass
-    yes, no = (nums + [67, 33])[:2] if len(nums) >= 2 else (nums[0] if nums else 67, 33)
+    pair = _vote_pair(topic, scene)
+    if not pair:
+        _quote_card(draw, box, scene)
+        return
+    yes, no = pair
     total = max(yes + no, 1)
     draw.text((x0, y0), "THE VOTE COUNT", font=font_style(40, "condensed"), fill=(24, 42, 92))
-    for i, (label, val, col) in enumerate([("YES", yes, (24, 92, 52)), ("NO", no, (196, 30, 42))]):
+    for i, (label, val, col) in enumerate([("YES", yes, (24, 140, 66)), ("NO", no, (196, 30, 42))]):
         by = y0 + 84 + i * 118
         draw.text((x0, by), label, font=font_style(44, "condensed"), fill=(30, 30, 30))
-        bw = int((x1 - x0 - 300) * val / total)
+        bw = int((x1 - x0 - 300) * val / total * progress)
         draw.rounded_rectangle([x0 + 130, by + 2, x0 + 130 + max(bw, 26), by + 62],
                                radius=12, fill=col + (255,))
-        draw.text((x0 + 146 + max(bw, 26), by), f"{val:g}",
+        draw.text((x0 + 146 + max(bw, 26), by), f"{int(round(val * progress))}",
                   font=font_style(52, "condensed"), fill=col)
-    # dashed 2/3 threshold line
     tx = x0 + 130 + int((x1 - x0 - 300) * 2 / 3)
     for yy in range(y0 + 70, y0 + 330, 26):
         draw.line([(tx, yy), (tx, yy + 15)], fill=(18, 18, 20), width=5)
     draw.text((tx - 70, y0 + 336), "2/3 NEEDED", font=font_style(32, "condensed"),
               fill=(18, 18, 20))
-    draw.text((x0, y1 - 52), "Numbers publish se pehle verify karein.",
-              font=font_style(32, "sans", bold=False), fill=(150, 40, 40))
 
 def _seat_dots(draw, box, scene):
     x0, y0, x1, y1 = box
@@ -1026,39 +1831,38 @@ def _seat_dots(draw, box, scene):
     tx = x0 + 24 + (ti % cols) * gx; ty = y0 + 96 + (ti // cols) * gy
     draw.ellipse([tx - r - 9, ty - r - 9, tx + r + 9, ty + r + 9],
                  outline=(20, 20, 20), width=6)
-    draw.text((x0, y1 - 54), "○ = 67 threshold — apne vote ke hisaab se verify karein",
-              font=font_style(32, "sans", bold=False), fill=(150, 40, 40))
+    draw.text((x0, y1 - 54), "Ring marks the 67-vote threshold.",
+              font=font_style(32, "sans", bold=False), fill=(90, 90, 100))
 
-def _timeline_card(draw, box):
+
+def _timeline_card(draw, box, progress=1.0):
     x0, y0, x1, y1 = box
-    draw.text((x0, y0), "TIMELINE — REWIND", font=font_style(40, "condensed"), fill=(24, 42, 92))
-    steps = ["Announcement", "Reaction", "The Vote", "What Next"]
-    ly = y0 + 190
-    draw.line([(x0 + 40, ly), (x1 - 40, ly)], fill=(24, 42, 92), width=8)
+    draw.text((x0, y0), "TIMELINE — REWIND", font=font_style(38, "condensed"),
+              fill=(24, 42, 92))
+    steps = ["The\nAnnouncement", "The\nReaction", "The\nVote",
+             "What\nComes Next"]
+    ly = y0 + int((y1 - y0) * 0.52)
+    draw.line([(x0 + 30, ly), (x0 + 30 + (x1 - x0 - 60) * progress, ly)], fill=(24, 42, 92), width=7)
     for i, step in enumerate(steps):
-        cx = x0 + 90 + i * ((x1 - x0 - 180) / 3)
-        draw.ellipse([cx - 30, ly - 30, cx + 30, ly + 30], fill=(196, 30, 42, 255),
-                     outline=(255, 255, 255), width=5)
-        draw.text((cx - 12, ly - 24), str(i + 1), font=font_style(40, "condensed"),
-                  fill=(255, 255, 255))
-        tw = draw.textlength(step, font=font_style(30, "sans"))
-        draw.text((cx - tw / 2, ly + 52), step, font=font_style(30, "sans"), fill=(30, 30, 30))
+        if progress < (i + 0.5) / len(steps):
+            continue
+        cx = x0 + 80 + i * ((x1 - x0 - 160) / 3)
+        draw.ellipse([cx - 28, ly - 28, cx + 28, ly + 28],
+                     fill=(196, 30, 42, 255), outline=(255, 255, 255), width=4)
+        draw.text((cx - 10, ly - 22), str(i + 1),
+                  font=font_style(36, "condensed"), fill=(255, 255, 255))
+        fnt = font_style(28, "sans")
+        for j, line in enumerate(step.split("\n")):
+            tw = draw.textlength(line, font=fnt)
+            draw.text((cx - tw / 2, ly + 44 + j * 34), line, font=fnt,
+                      fill=(30, 30, 30))
 
 def _vote_pair(topic, scene):
-    vote = re.search(r"(\d+)\s*[-–]\s*(\d+)",
-                     str(scene.get("big_number") or "")) or \
-        re.search(r"(\d+)\s*[-–]\s*(\d+)", topic or "")
+    vote = scene.get("vote") or _extract_vote(
+        (scene.get("narration") or "") + " " + (topic or ""))
     if vote:
-        return float(vote.group(1)), float(vote.group(2))
-    nums = []
-    for raw in _topic_numbers(topic)[:2]:
-        try:
-            nums.append(float(raw.replace("$", "").replace(",", "").rstrip("BMKbm")))
-        except Exception:
-            pass
-    if len(nums) >= 2:
-        return nums[0], nums[1]
-    return (nums[0] if nums else 67.0), 33.0
+        return float(vote["yes"]), float(vote["no"])
+    return None
 
 def _tracked_text(draw, xy, text, fnt, fill, tracking=6):
     x, y = xy
@@ -1070,7 +1874,7 @@ def _tracked_text(draw, xy, text, fnt, fill, tracking=6):
 def _tracked_width(draw, text, fnt, tracking=6):
     return sum(draw.textlength(ch, font=fnt) + tracking for ch in text)
 
-def _highlight_headline(draw, headline, x, y, max_w, highlight=""):
+def _highlight_headline(draw, headline, x, y, max_w, highlight="", progress=1.0):
     """Serif black headline, key phrase ke peechay pale-yellow highlighter."""
     fnt, lines = _fit_font(draw, headline, max_w, 270, "serif", 96, min_size=48)
     hl = (highlight or "").strip()
@@ -1080,79 +1884,91 @@ def _highlight_headline(draw, headline, x, y, max_w, highlight=""):
                           r"September|October|November|December)|\d[\d,.]*\s*"
                           r"(?:million|billion|pages|votes?|seats?))",
                           headline, re.I)
-        hl = dated.group(1) if dated else " ".join(headline.split()[-2:])
+        hl = dated.group(1) if dated else ""
     for line in lines[:3]:
-        idx = line.lower().find(hl.lower())
+        idx = line.lower().find(hl.lower()) if hl else -1
         if idx >= 0:
             pre = line[:idx]
             hx = x + draw.textlength(pre, font=fnt)
-            hw = draw.textlength(line[idx:idx + len(hl)], font=fnt)
+            hw = draw.textlength(line[idx:idx + len(hl)], font=fnt) * progress
             draw.rectangle([hx - 8, y + fnt.size * 0.16, hx + hw + 8,
                             y + fnt.size * 1.02], fill=(252, 238, 150, 255))
         draw.text((x, y), line, font=fnt, fill=(18, 18, 20))
         y += int(fnt.size * 1.16)
     return y
 
-def _dot_grid(draw, box, total, yes, no, cols, title, threshold_label):
+
+def _dot_grid(draw, box, total, yes, no, cols, title, threshold_label, progress=1.0):
     x0, y0, x1, y1 = box
-    draw.text((x0, y0), title, font=font_style(40, "condensed"),
+    draw.text((x0, y0), title, font=font_style(38, "condensed"),
               fill=(24, 42, 92))
+    if total > 200:
+        cols = 45
+    elif total > 60:
+        cols = 25
     rows = math.ceil(total / cols)
-    gx = (x1 - x0 - 20) / cols
-    gy = min(58, (y1 - y0 - 310) / max(rows, 1))
-    r = max(7, min(17, gx * 0.36, gy * 0.36))
-    yes_i, no_i = int(round(yes)), int(round(no))
+    grid_top = y0 + 66
+    grid_bottom = y1 - 168
+    gx = (x1 - x0 - 16) / cols
+    gy = max(12, (grid_bottom - grid_top) / max(rows, 1))
+    r = max(4, min(13, gx * 0.36, gy * 0.38))
+    yes_i, no_i = int(round(yes * progress)), int(round(no * progress))
     for i in range(total):
-        cx = x0 + 14 + (i % cols) * gx
-        cy = y0 + 92 + (i // cols) * gy
+        cx = x0 + 10 + (i % cols) * gx
+        cy = grid_top + (i // cols) * gy + gy / 2
         col = (28, 140, 66) if i < yes_i else \
             (196, 30, 42) if i < yes_i + no_i else (196, 198, 204)
         draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col + (255,))
-    by = y0 + 92 + rows * gy + 26
-    draw.text((x0, by), f"{yes:g} YES", font=font_style(64, "condensed"),
+    by = grid_bottom + 14
+    draw.text((x0, by), f"{int(round(yes * progress))} YES", font=font_style(58, "condensed"),
               fill=(28, 140, 66))
-    nw = draw.textlength(f"{yes:g} YES", font=font_style(64, "condensed"))
-    draw.text((x0 + nw + 44, by), f"{no:g} NO",
-              font=font_style(64, "condensed"), fill=(196, 30, 42))
-    draw.text((x0, by + 84), threshold_label,
-              font=font_style(36, "sans"), fill=(24, 42, 92))
-    draw.text((x0, y1 - 46), "Numbers publish se pehle verify karein.",
-              font=font_style(30, "sans", bold=False), fill=(150, 40, 40))
+    nw = draw.textlength(f"{int(round(yes * progress))} YES", font=font_style(58, "condensed"))
+    draw.text((x0 + nw + 40, by), f"{int(round(no * progress))} NO",
+              font=font_style(58, "condensed"), fill=(196, 30, 42))
+    draw.text((x0, by + 72), threshold_label,
+              font=font_style(32, "sans"), fill=(24, 42, 92))
 
-def _map_card(draw, box):
+
+def _map_card(draw, box, progress=1.0):
     x0, y0, x1, y1 = box
-    draw.text((x0, y0), "WHERE IT LANDS", font=font_style(40, "condensed"),
+    draw.text((x0, y0), "WHERE IT LANDS", font=font_style(38, "condensed"),
               fill=(24, 42, 92))
-    # Simplified US outline (stylized, editorial infographic feel)
     pts = [(0.04,0.34),(0.10,0.20),(0.22,0.16),(0.34,0.20),(0.44,0.14),
            (0.56,0.18),(0.66,0.12),(0.76,0.20),(0.84,0.16),(0.92,0.26),
            (0.96,0.36),(0.90,0.46),(0.88,0.58),(0.84,0.74),(0.86,0.88),
            (0.80,0.90),(0.76,0.76),(0.66,0.70),(0.58,0.78),(0.50,0.72),
            (0.44,0.82),(0.36,0.78),(0.28,0.66),(0.16,0.62),(0.08,0.50),
            (0.03,0.44)]
-    mw, mh = x1 - x0 - 60, y1 - y0 - 190
-    poly = [(x0 + 30 + px * mw, y0 + 84 + py * mh) for px, py in pts]
-    draw.polygon(poly, fill=(226, 233, 246, 255), outline=(24, 42, 92), width=5)
-    pins = [("WASHINGTON, D.C.", 0.865, 0.40), ("NEW YORK", 0.915, 0.30),
-            ("TEXAS", 0.50, 0.70), ("CALIFORNIA", 0.10, 0.44)]
-    for label, px, py in pins:
-        cx, cy = x0 + 30 + px * mw, y0 + 84 + py * mh
-        draw.ellipse([cx - 13, cy - 13, cx + 13, cy + 13],
-                     fill=(196, 30, 42, 255), outline=(255, 255, 255), width=4)
-        fnt = font_style(27, "condensed")
+    mw, mh = x1 - x0 - 40, y1 - y0 - 150
+    poly = [(x0 + 20 + px * mw, y0 + 66 + py * mh) for px, py in pts]
+    draw.polygon(poly, fill=(226, 233, 246, 255), outline=(24, 42, 92), width=4)
+    pins = [("CALIFORNIA", 0.10, 0.44), ("TEXAS", 0.50, 0.70),
+            ("WASHINGTON, D.C.", 0.85, 0.38)]
+    # route line pins ke darmiyan progress ke saath banti hai
+    route = [(x0 + 20 + px * mw, y0 + 66 + py * mh) for _, px, py in pins]
+    if len(route) > 1 and progress > 0.15:
+        seg = min(len(route) - 1, max(1, int(progress * len(route))))
+        draw.line(route[:seg + 1], fill=(196, 30, 42), width=5)
+    for pin_i, (label, px, py) in enumerate(pins):
+        if progress < (pin_i + 0.4) / len(pins):
+            continue
+        drop = int((1 - min(1, progress * 1.6)) * 70)
+        cx, cy = x0 + 20 + px * mw, y0 + 66 + py * mh - drop
+        draw.ellipse([cx - 11, cy - 11, cx + 11, cy + 11],
+                     fill=(196, 30, 42, 255), outline=(255, 255, 255), width=3)
+        fnt = font_style(25, "condensed")
         tw = draw.textlength(label, font=fnt)
         lx = min(max(cx - tw / 2, x0), x1 - tw)
-        draw.rectangle([lx - 8, cy + 18, lx + tw + 8, cy + 58],
-                       fill=(255, 255, 255, 230))
-        draw.text((lx, cy + 22), label, font=fnt, fill=(18, 18, 20))
-    draw.text((x0, y1 - 46), "Map sirf samjhane ke liye hai — facts verify karein.",
-              font=font_style(30, "sans", bold=False), fill=(150, 40, 40))
+        ly = min(cy + 16, y1 - 44)
+        draw.rectangle([lx - 7, ly, lx + tw + 7, ly + 36],
+                       fill=(255, 255, 255, 235))
+        draw.text((lx, ly + 4), label, font=fnt, fill=(18, 18, 20))
 
-def _clock_card(draw, box, scene):
+def _clock_card(draw, box, scene, progress=1.0):
     x0, y0, x1, y1 = box
     draw.text((x0, y0), "THE DEADLINE", font=font_style(40, "condensed"),
               fill=(196, 30, 42))
-    cx, cy, r = x0 + 220, y0 + 300, 190
+    cx, cy, r = x0 + 190, y0 + int((y1 - y0) * 0.58), min(150, int((y1 - y0) * 0.36))
     draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 255),
                  outline=(18, 18, 20), width=10)
     for i in range(12):
@@ -1167,18 +1983,18 @@ def _clock_card(draw, box, scene):
         draw.line([(cx, cy), (cx + ln * math.cos(a), cy + ln * math.sin(a))],
                   fill=col, width=wd)
     draw.ellipse([cx - 16, cy - 16, cx + 16, cy + 16], fill=(196, 30, 42, 255))
-    tx = x0 + 450
-    draw.text((tx, y0 + 150), str(scene.get("deadline") or "TIME IS\nRUNNING OUT"),
+    tx = x0 + 380
+    draw.text((tx, y0 + 90), str(scene.get("deadline") or "TIME IS\nRUNNING OUT"),
               font=font_style(60, "condensed"), fill=(18, 18, 20))
-    draw.rectangle([tx, y0 + 360, tx + 300, y0 + 372], fill=(252, 238, 150, 255))
-    draw.text((tx, y0 + 392), "Date/time publish se pehle\nverified source se check karein.",
-              font=font_style(34, "sans", bold=False), fill=(150, 40, 40))
+    draw.rectangle([tx, y0 + 250, tx + 280, y0 + 262], fill=(252, 238, 150, 255))
+    draw.text((tx, y0 + 282), "Every day counts\nfrom here.",
+              font=font_style(34, "sans", bold=False), fill=(90, 90, 100))
 
-def _document_card(draw, box, scene):
+def _document_card(draw, box, scene, progress=1.0):
     x0, y0, x1, y1 = box
     draw.text((x0, y0), "THE DOCUMENT", font=font_style(40, "condensed"),
               fill=(24, 42, 92))
-    dx0, dy0, dx1, dy1 = x0 + 90, y0 + 86, x0 + 560, y1 - 40
+    dx0, dy0, dx1, dy1 = x0 + 60, y0 + 70, x0 + 470, y1 - 24
     draw.rectangle([dx0 + 14, dy0 + 14, dx1 + 14, dy1 + 14],
                    fill=(210, 208, 198, 255))
     draw.rectangle([dx0, dy0, dx1, dy1], fill=(255, 255, 252, 255),
@@ -1195,49 +2011,122 @@ def _document_card(draw, box, scene):
                        fill=(178, 180, 188, 255))
         ly += 44
     # red stamp, rotated
+    if not stext:
+        draw.text((x0 + 510, y0 + 110), "The record is\nnow public.",
+                  font=font_style(38, "sans", bold=False), fill=(90, 90, 100))
+        return
     stamp = Image.new("RGBA", (620, 170), (0, 0, 0, 0))
     sd = ImageDraw.Draw(stamp)
     sd.rounded_rectangle([8, 8, 612, 162], radius=18,
                          outline=(196, 30, 42, 240), width=10)
-    stext = str(scene.get("stamp") or "REJECTED OUTRIGHT")[:22]
+    stext = str(scene.get("stamp") or "")[:22]
     sf = font_style(58, "condensed")
     while sd.textlength(stext, font=sf) > 560 and sf.size > 30:
         sf = font_style(sf.size - 6, "condensed")
     sd.text(((620 - sd.textlength(stext, font=sf)) / 2, 48), stext,
             font=sf, fill=(196, 30, 42, 240))
     stamp = stamp.rotate(11, expand=True, resample=Image.BICUBIC)
-    stamp = stamp.resize((520, int(520 * stamp.height / stamp.width)),
+    stamp = stamp.resize((420, int(420 * stamp.height / stamp.width)),
                          Image.LANCZOS)
     # draw object ke peechay wali image par paste (caller refresh karega)
-    draw._image.paste(stamp, (int(x0 + 210), int(y0 + 300)), stamp)
-    draw.text((x0 + 610, y0 + 120), "Har document ka\ndaawa source se\nverify karein.",
-              font=font_style(38, "sans", bold=False), fill=(150, 40, 40))
+    draw._image.paste(stamp, (int(x0 + 120), int(y0 + 190)), stamp)
+    draw.text((x0 + 510, y0 + 110), "The record is\nnow public.",
+              font=font_style(38, "sans", bold=False), fill=(90, 90, 100))
 
-def _big_stat_card(draw, box, scene):
+
+def _big_stat_card(draw, box, scene, progress=1.0):
     x0, y0, x1, y1 = box
-    draw.text((x0, y0), "THE SCALE OF IT", font=font_style(40, "condensed"),
+    draw.text((x0, y0), "THE SCALE OF IT", font=font_style(38, "condensed"),
               fill=(196, 30, 42))
-    num = str(scene.get("big_number") or "—")
-    nf, nlines = _fit_font(draw, num, x1 - x0 - 40, 260, "condensed", 230,
-                           min_size=80)
-    draw.rectangle([x0, y0 + 96, x0 + draw.textlength(nlines[0], font=nf) + 30,
-                    y0 + 96 + nf.size], fill=(252, 238, 150, 255))
-    draw.text((x0 + 12, y0 + 84), nlines[0], font=nf, fill=(18, 18, 20))
-    # horizontal bar scale with marker
-    sy = y1 - 170
-    draw.rectangle([x0, sy, x1, sy + 34], fill=(226, 228, 234, 255))
-    draw.rectangle([x0, sy, x0 + (x1 - x0) * 0.78, sy + 34],
+    num = str(scene.get("big_number") or "")
+    num_match = re.search(r"[\d,.]+", num)
+    if num_match and progress < 1:
+        try:
+            value = float(num_match.group(0).replace(",", "")) * progress
+            shown = f"{value:.1f}" if "." in num_match.group(0) else f"{int(round(value))}"
+            num = num[:num_match.start()] + shown + num[num_match.end():]
+        except Exception:
+            pass
+    nf, nlines = _fit_font(draw, num, x1 - x0 - 30, 150, "condensed", 150,
+                           min_size=56)
+    draw.rectangle([x0, y0 + 78, x0 + draw.textlength(nlines[0], font=nf) + 28,
+                    y0 + 78 + nf.size], fill=(252, 238, 150, 255))
+    draw.text((x0 + 12, y0 + 68), nlines[0], font=nf, fill=(18, 18, 20))
+    sy = y1 - 92
+    draw.rectangle([x0, sy, x1, sy + 26], fill=(226, 228, 234, 255))
+    draw.rectangle([x0, sy, x0 + (x1 - x0) * 0.78 * progress, sy + 26],
                    fill=(24, 42, 92, 255))
-    mx = x0 + (x1 - x0) * 0.78
-    draw.polygon([(mx, sy - 26), (mx - 20, sy - 62), (mx + 20, sy - 62)],
+    mx = x0 + (x1 - x0) * 0.78 * progress
+    draw.polygon([(mx, sy - 8), (mx - 17, sy - 40), (mx + 17, sy - 40)],
                  fill=(196, 30, 42, 255))
     for frac, lab in [(0, "0"), (0.5, "HALF"), (1.0, "FULL SCALE")]:
         lx = x0 + (x1 - x0) * frac
-        draw.line([(lx, sy + 40), (lx, sy + 62)], fill=(90, 90, 100), width=4)
-        draw.text((lx - draw.textlength(lab, font=font_style(28, "sans")) / 2,
-                   sy + 70), lab, font=font_style(28, "sans"), fill=(90, 90, 100))
-    draw.text((x0, y1 - 46), "Scale/number publish se pehle verify karein.",
-              font=font_style(30, "sans", bold=False), fill=(150, 40, 40))
+        fnt = font_style(25, "sans")
+        draw.text((min(max(lx - draw.textlength(lab, font=fnt) / 2, x0),
+                       x1 - draw.textlength(lab, font=fnt)), sy + 34),
+                  lab, font=fnt, fill=(90, 90, 100))
+
+
+def _donut_card(draw, box, scene, progress=1.0):
+    """Percent stat ke liye donut sweep animation."""
+    x0, y0, x1, y1 = box
+    draw.text((x0, y0), "THE SHARE", font=font_style(38, "condensed"),
+              fill=(196, 30, 42))
+    match = re.search(r"([\d,.]+)\s*(?:%|percent)", str(scene.get("big_number") or ""), re.I)
+    pct = float(match.group(1).replace(",", "")) if match else 50.0
+    pct = max(0.0, min(100.0, pct))
+    cx, cy = x0 + 210, y0 + int((y1 - y0) * 0.58)
+    r = min(150, int((y1 - y0) * 0.36))
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(226, 228, 234), width=52)
+    sweep = 360 * pct / 100 * progress
+    if sweep > 2:
+        draw.arc([cx - r, cy - r, cx + r, cy + r], start=-90,
+                 end=-90 + sweep, fill=(196, 30, 42), width=52)
+    label = f"{pct * progress:g}%"
+    lf = font_style(64, "condensed")
+    draw.text((cx - draw.textlength(label, font=lf) / 2, cy - 36), label,
+              font=lf, fill=(18, 18, 20))
+    draw.text((x0 + 410, cy - 60), "of the total\nmeasured here",
+              font=font_style(40, "sans", bold=False), fill=(60, 60, 66))
+
+def _quote_card(draw, box, scene, progress=1.0):
+    """Number na ho to saaf quote/key-line card — number invent nahi hota."""
+    x0, y0, x1, y1 = box
+    draw.text((x0, y0), "THE KEY LINE", font=font_style(40, "condensed"),
+              fill=(196, 30, 42))
+    sentences = _split_sentences(scene.get("narration", ""))
+    quote = sentences[0] if sentences else (scene.get("headline") or "")
+    quote = _shorten_phrase(quote, max_words=18, min_words=4)
+    draw.rectangle([x0, y0 + 76, x0 + 14, y1 - 90], fill=(252, 220, 90, 255))
+    fnt, lines = _fit_font(draw, "\u201c" + quote + "\u201d", x1 - x0 - 70,
+                           y1 - y0 - 190, "serif", 62, min_size=38)
+    y = y0 + 92
+    for line in lines[:5]:
+        draw.text((x0 + 44, y), line, font=fnt, fill=(18, 18, 20))
+        y += int(fnt.size * 1.22)
+
+def _key_points_box(img, box, scene, dark=False):
+    x0, y0, x1, y1 = box
+    draw = ImageDraw.Draw(img, "RGBA")
+    bg = (24, 30, 48, 235) if dark else (255, 255, 255, 242)
+    fg = (255, 255, 255) if dark else (18, 18, 20)
+    draw.rounded_rectangle(box, radius=18, fill=bg, outline=(60, 60, 66), width=3)
+    draw.text((x0 + 34, y0 + 24), "KEY POINTS", font=font_style(34, "condensed"),
+              fill=(252, 220, 90) if dark else (196, 30, 42))
+    points = [b for b in scene.get("bullets", []) if b][:3] or \
+        _key_points(scene.get("narration", ""), scene.get("headline", ""))
+    y = y0 + 84
+    for point in points:
+        draw.ellipse([x0 + 36, y + 14, x0 + 54, y + 32], fill=(196, 30, 42, 255))
+        fnt, lines = _fit_font(draw, str(point), x1 - x0 - 130, 86, "sans", 40,
+                               min_size=30, bold=False)
+        for line in lines[:2]:
+            draw.text((x0 + 76, y), line, font=fnt, fill=fg)
+            y += int(fnt.size * 1.18)
+        y += 18
+        if y > y1 - 60:
+            break
+    return img
 
 def _capitol_panel(w, h):
     panel = Image.new("RGB", (w, h), (214, 226, 242))
@@ -1266,140 +2155,136 @@ def _capitol_panel(w, h):
     pd.rectangle([0, int(h * .92), w, h], fill=(96, 128, 84))
     return panel
 
+
 def _draw_politics_scene(scene, index, total, topic, channel, ref_image=None,
-                         reveal=2):
-    """US Explains style editorial slide: cream newspaper, serif headline
-    with yellow highlighter, framed photo + caption bar, circular portrait,
-    infographic card rotation, tiny typewriter source line top-right.
-    reveal: 0=headline only, 1=+photo/portrait, 2=+infographic card
-    (build-in pacing ke liye sub-frames)."""
+                         reveal=2, progress=1.0):
+    """Editorial slide, frame bhara hua: headline upar, bara AI panel
+    left (caption bar ke saath), right column mein infographic card +
+    key points. reveal 0 = headline+panel+key points (foran bhara frame),
+    reveal 1/2 = + infographic. Placeholder source/channel/portrait
+    kabhi nahi — sirf asal script data."""
     W, H = 1920, 1080
     img = Image.new("RGB", (W, H), (250, 247, 238))
     draw = ImageDraw.Draw(img, "RGBA")
-    for y in range(140, H, 56):
-        draw.line([(0, y), (W, y)], fill=(196, 206, 224, 70), width=2)
-    draw.rectangle([34, 34, W - 34, H - 34], outline=(60, 60, 66), width=3)
+    draw.rectangle([30, 30, W - 30, H - 30], outline=(60, 60, 66), width=3)
     navy, red, ink = (18, 38, 92), (196, 30, 42), (18, 18, 20)
-    # tiny typewriter source line, top-right
-    source = (scene.get("source") or "Source: [verified source] (date)")[:64]
-    sf = font_style(27, "mono", bold=False)
-    draw.text((W - 84 - draw.textlength(source, font=sf), 52), source,
-              font=sf, fill=(96, 96, 104))
+    # source line sirf asal source ho to
+    source = str(scene.get("source") or "").strip()
+    if source and "verified source" not in source:
+        sf = font_style(27, "mono", bold=False)
+        draw.text((W - 80 - draw.textlength(source[:64], font=sf), 50),
+                  source[:64], font=sf, fill=(96, 96, 104))
     counter = f"{index + 1:02d} / {total:02d}"
-    draw.text((84, 52), counter, font=font_style(30, "mono"), fill=ink)
-    # small-caps tracked kicker (red/black)
-    kicker = (scene.get("kicker") or "CAPITOL HILL - BREAKING VOTE").upper()[:44]
-    kf = font_style(36, "condensed")
-    draw.rectangle([84, 104, 84 + 14, 146], fill=red + (255,))
-    _tracked_text(draw, (118, 106), kicker, kf, red, tracking=5)
-    headline = scene.get("headline") or scene.get("title") or topic
-    y = _highlight_headline(draw, headline, 84, 168, 1752,
-                            scene.get("highlight", ""))
-    draw.rectangle([84, y + 14, W - 84, y + 17], fill=ink + (255,))
-    draw.rectangle([84, y + 24, W - 84, y + 26], fill=ink + (160,))
-    top = y + 58
-    if reveal >= 1:
-        # left: framed still-photo panel + caption bar
-        frame = (84, top, 764, min(top + 430, 900))
+    draw.text((80, 50), counter, font=font_style(30, "mono"), fill=ink)
+    name = _display_channel(channel)
+    if name:
+        nf = font_style(30, "condensed")
+        draw.text((W - 80 - draw.textlength(name.upper(), font=nf), 50)
+                  if not source else (250, 50), name.upper()[:36],
+                  font=nf, fill=navy)
+    kicker = _kinetic_words((scene.get("kicker") or "WASHINGTON, D.C.").upper()[:44], progress) if progress < 1 else (scene.get("kicker") or "WASHINGTON, D.C.").upper()[:44]
+    kf = font_style(38, "condensed")
+    draw.rectangle([80, 98, 94, 142], fill=red + (255,))
+    _tracked_text(draw, (114, 100), kicker, kf, red, tracking=5)
+    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress)
+    y = _highlight_headline(draw, headline, 80, 162, 1760,
+                            scene.get("highlight", ""), progress)
+    draw.rectangle([80, y + 12, W - 80, y + 15], fill=ink + (255,))
+    draw.rectangle([80, y + 22, W - 80, y + 24], fill=ink + (160,))
+    top = y + 52
+    bottom = 1004
+    # left: bara panel + caption bar (frame ka sab se bara hissa)
+    frame = (80, top, 1010, bottom - 58)
+    panel_name = scene.get("panel") or _choose_panel(scene, "politics", index)
+    if ref_image:
         panel = cover_crop(Image.open(ref_image), frame[2] - frame[0],
-                           frame[3] - frame[1]) if ref_image else \
+                           frame[3] - frame[1])
+        caption = str(scene.get("photo_caption") or
+                      PANEL_CAPTIONS.get(panel_name, "WASHINGTON, D.C.")).upper()
+    else:
+        raw = _load_panel(panel_name)
+        panel = cover_crop(raw, frame[2] - frame[0],
+                           frame[3] - frame[1]) if raw is not None else \
             _capitol_panel(frame[2] - frame[0], frame[3] - frame[1])
-        img.paste(panel, (frame[0], frame[1]))
-        draw = ImageDraw.Draw(img, "RGBA")
-        draw.rectangle(frame, outline=ink, width=5)
-        cap_y = frame[3]
-        draw.rectangle([frame[0], cap_y, frame[2], cap_y + 54],
-                       fill=(18, 18, 20, 255))
-        cap = str(scene.get("photo_caption") or
-                  "U.S. CAPITOL / WASHINGTON, D.C.").upper()[:52]
-        _tracked_text(draw, (frame[0] + 22, cap_y + 12), cap,
-                      font_style(30, "condensed"), (255, 255, 255), tracking=3)
-        # circular portrait + name/title (frame ke right edge par overlap)
-        pcx, pcy, pr = 812, min(top + 330, 800), 104
-        if ref_image:
-            portrait = cover_crop(Image.open(ref_image), pr * 2, pr * 2)
-        else:
-            portrait = Image.new("RGB", (pr * 2, pr * 2), (226, 233, 246))
-            sprite = _load_sprite("politician_left")
-            if sprite is not None:
-                head = sprite.crop((0, 0, sprite.width,
-                                    int(sprite.height * 0.52)))
-                head = head.resize((int(head.width * pr * 2 / head.height),
-                                    pr * 2), Image.LANCZOS)
-                portrait.paste(head, ((pr * 2 - head.width) // 2, 0), head)
+        caption = PANEL_CAPTIONS.get(panel_name, "WASHINGTON, D.C.")
+    img.paste(panel, (frame[0], frame[1]))
+    draw = ImageDraw.Draw(img, "RGBA")
+    draw.rectangle(frame, outline=ink, width=5)
+    draw.rectangle([frame[0], frame[3], frame[2], bottom],
+                   fill=(18, 18, 20, 255))
+    _tracked_text(draw, (frame[0] + 24, frame[3] + 13), caption[:52],
+                  font_style(31, "condensed"), (255, 255, 255), tracking=3)
+    # portrait circle sirf asal naam script/title mein ho to
+    pname = str(scene.get("portrait_name") or "").strip()
+    if pname:
+        pcx, pcy, pr = frame[2] - 118, frame[3] - 118, 96
+        portrait = Image.new("RGB", (pr * 2, pr * 2), (226, 233, 246))
+        sprite = _load_sprite("politician_left")
+        if sprite is not None:
+            head = sprite.crop((0, 0, sprite.width,
+                                int(sprite.height * 0.52)))
+            head = head.resize((int(head.width * pr * 2 / head.height),
+                                pr * 2), Image.LANCZOS)
+            portrait.paste(head, ((pr * 2 - head.width) // 2, 0), head)
         mask = Image.new("L", (pr * 2, pr * 2), 0)
         ImageDraw.Draw(mask).ellipse([0, 0, pr * 2, pr * 2], fill=255)
         img.paste(portrait, (pcx - pr, pcy - pr), mask)
         draw = ImageDraw.Draw(img, "RGBA")
         draw.ellipse([pcx - pr, pcy - pr, pcx + pr, pcy + pr],
-                     outline=ink, width=6)
-        pname = str(scene.get("portrait_name") or "KEY FIGURE").upper()[:24]
-        ptitle = str(scene.get("portrait_title") or "WASHINGTON, D.C.").upper()[:28]
-        draw.rounded_rectangle([pcx - 176, pcy + pr + 8, pcx + 176,
-                                pcy + pr + 108], radius=14,
-                               fill=(255, 255, 255, 242),
+                     outline=(255, 255, 255), width=6)
+        label = pname.upper()[:26]
+        lf = font_style(30, "condensed")
+        lw = draw.textlength(label, font=lf) + 44
+        draw.rounded_rectangle([pcx - lw / 2, pcy + pr + 6, pcx + lw / 2,
+                                pcy + pr + 58], radius=12,
+                               fill=(255, 255, 255, 245),
                                outline=(60, 60, 66), width=2)
-        for j, (txt, fnt, col) in enumerate([
-                (pname, font_style(32, "condensed"), ink),
-                (ptitle, font_style(26, "sans", bold=False), (96, 96, 104))]):
-            tw = _tracked_width(draw, txt, fnt, 3)
-            _tracked_text(draw, (pcx - tw / 2, pcy + pr + 16 + j * 42), txt,
-                          fnt, col, tracking=3)
-    if reveal >= 2:
-        # right: boxed infographic card (thin border, white space)
-        card = (968, top, 1836, min(top + 560, 964))
-        draw.rectangle(card, fill=(255, 255, 255, 242), outline=(60, 60, 66),
+        draw.text((pcx - draw.textlength(label, font=lf) / 2, pcy + pr + 14),
+                  label, font=lf, fill=ink)
+    # right column: infographic card (reveal>=1) + key points hamesha
+    right = (1046, top, 1840, bottom)
+    card_h = int((bottom - top) * 0.58)
+    if reveal >= 1:
+        card = (right[0], top, right[2], top + card_h)
+        draw.rectangle(card, fill=(255, 255, 255, 255), outline=(60, 60, 66),
                        width=3)
-        inner = (card[0] + 42, card[1] + 34, card[2] - 42, card[3] - 26)
-        dtype = scene.get("data_type") or "big_number"
-        yes, no = _vote_pair(topic, scene)
+        inner = (card[0] + 40, card[1] + 32, card[2] - 40, card[3] - 24)
+        dtype = scene.get("data_type") or "quote"
+        pair = _vote_pair(topic, scene)
+        if dtype in ("house_dots", "senate_dots", "vote_bars") and not pair:
+            dtype = "quote"
         if dtype == "house_dots":
-            _dot_grid(draw, inner, 435, min(yes, 435), min(no, 435), 29,
-                      "HOUSE — 435 SEATS", "2/3 NEEDED TO OVERRIDE: 290")
-        elif dtype in ("senate_dots", "seat_dots"):
-            _dot_grid(draw, inner, 100, min(yes, 100), min(no, 100), 20,
-                      "SENATE — 100 SEATS", "2/3 NEEDED: 67")
+            _dot_grid(draw, inner, 435, pair[0], pair[1], 29,
+                      "HOUSE — 435 SEATS", "2/3 NEEDED TO OVERRIDE: 290", progress)
+        elif dtype == "senate_dots":
+            _dot_grid(draw, inner, 100, pair[0], pair[1], 20,
+                      "SENATE — 100 SEATS", "2/3 NEEDED: 67", progress)
         elif dtype == "vote_bars":
-            _vote_bars(draw, inner, topic, scene)
+            _vote_bars(draw, inner, topic, scene, progress)
         elif dtype == "map":
-            _map_card(draw, inner)
+            _map_card(draw, inner, progress)
         elif dtype == "clock":
-            _clock_card(draw, inner, scene)
+            _clock_card(draw, inner, scene, progress)
         elif dtype == "document":
-            _document_card(draw, inner, scene)
+            _document_card(draw, inner, scene, progress)
             draw = ImageDraw.Draw(img, "RGBA")
         elif dtype == "timeline":
-            _timeline_card(draw, inner)
-        elif dtype == "big_stat":
-            _big_stat_card(draw, inner, scene)
+            _timeline_card(draw, inner, progress)
+        elif dtype == "big_stat" and scene.get("big_number"):
+            if re.search(r"%|percent", str(scene["big_number"]), re.I):
+                _donut_card(draw, inner, scene, progress)
+            else:
+                _big_stat_card(draw, inner, scene, progress)
         else:
-            draw.text((inner[0], inner[1]), "THE HEADLINE NUMBER",
-                      font=font_style(40, "condensed"), fill=red)
-            num = str(scene.get("big_number") or "—")
-            nf, nlines = _fit_font(draw, num, inner[2] - inner[0], 280,
-                                   "condensed", 240, min_size=80)
-            draw.rectangle([inner[0], inner[1] + 92,
-                            inner[0] + draw.textlength(nlines[0], font=nf) + 28,
-                            inner[1] + 92 + nf.size],
-                           fill=(252, 238, 150, 255))
-            draw.text((inner[0] + 12, inner[1] + 80), nlines[0], font=nf,
-                      fill=ink)
-            by = max(inner[1] + 392, inner[3] - 150)
-            for b in [b for b in scene.get("bullets", []) if b][:3]:
-                draw.text((inner[0], by), "▸ " + str(b)[:44],
-                          font=font_style(38, "sans", bold=False), fill=ink)
-                by += 50
-    # footer: thin rule, channel left, fact-check right (koi navy strip nahi)
-    draw.rectangle([84, H - 88, W - 84, H - 86], fill=ink + (160,))
-    draw.text((84, H - 72), (channel or BRAND)[:40].upper(),
-              font=font_style(30, "condensed"), fill=ink)
-    foot = "Facts publish se pehle verify karein"
-    draw.text((W - 84 - draw.textlength(foot, font=font_style(30, "sans",
-              bold=False)), H - 72), foot,
-              font=font_style(30, "sans", bold=False), fill=(150, 40, 40))
+            _quote_card(draw, inner, scene, progress)
+        kp_box = (right[0], top + card_h + 24, right[2], bottom)
+    else:
+        # pehla sub-frame bhi bhara hua: key points poori right column
+        kp_box = (right[0], top, right[2], bottom)
+    img = _key_points_box(img, kp_box, scene)
+    draw = ImageDraw.Draw(img, "RGBA")
     _progress(draw, W, H, index, total, red)
     return img
-
 
 # ------------------------------------------------- thumbnail engine v2.1
 # Reference formula: 3-5 words only, HUGE condensed caps, bare characters,
@@ -2322,6 +3207,140 @@ def fetch_pexels_images(query, count, out_dir, log):
         return []
 
 
+
+# ------------------------------------------------- scene pictures (v3)
+# Har scene ki asal picture: Pexels (free key) -> Pollinations AI image
+# (free, no key) -> bundled illustrated panel. Cache job folder + global
+# cache mein, taake dobara download/generate na ho. Fail kabhi render
+# crash nahi karta.
+def _picture_cache_path(kind, key_text):
+    digest = hashlib.sha256((kind + "|" + key_text).encode()).hexdigest()[:24]
+    folder = BASE_DIR / "cache" / "pictures"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{kind}-{digest}.jpg"
+
+def _valid_picture(path):
+    try:
+        if not path.is_file() or path.stat().st_size < 8000:
+            return False
+        with Image.open(path) as im:
+            im.verify()
+        with Image.open(path) as im:
+            return im.width >= 640 and im.height >= 360
+    except Exception:
+        return False
+
+def _download_picture(url, dest, headers=None, timeout=60):
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "AbidGrowMoreCineForge/3.0",
+                      **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read()
+    if len(data) < 8000:
+        raise ValueError("picture bohat chhoti hai")
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    # JPG mein normalize karo (webp/png jo bhi aaye)
+    with Image.open(tmp) as im:
+        im = im.convert("RGB")
+        im = im.crop((0, 0, im.width, int(im.height * 0.94)))
+        im.save(dest, quality=88)
+    tmp.unlink(missing_ok=True)
+    if not _valid_picture(dest):
+        raise ValueError("picture valid nahi hai")
+    return dest
+
+def fetch_pexels_scene(query, log):
+    load_env()
+    key = os.environ.get("PEXELS_API_KEY", "").strip()
+    if not key or not query:
+        return None
+    dest = _picture_cache_path("pexels", query.lower())
+    if _valid_picture(dest):
+        return dest
+    try:
+        req = urllib.request.Request(
+            "https://api.pexels.com/v1/search?per_page=5&orientation=landscape&query="
+            + urllib.parse.quote(query),
+            headers={"Authorization": key})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        photos = data.get("photos", [])
+        if not photos:
+            return None
+        # sab se bari landscape photo choose karo
+        photo = max(photos, key=lambda x: x.get("width", 0))
+        url = photo["src"].get("large2x") or photo["src"].get("large")
+        return _download_picture(url, dest, timeout=45)
+    except Exception as exc:
+        log(f"Pexels picture nahi mili ({exc}); AI picture try ho rahi hai.")
+        return None
+
+def fetch_ai_scene(prompt, seed, log):
+    """Pollinations free AI image (no key). Timeout + 1 retry."""
+    if not prompt:
+        return None
+    dest = _picture_cache_path("ai", prompt.lower())
+    if _valid_picture(dest):
+        return dest
+    url = ("https://image.pollinations.ai/prompt/" +
+           urllib.parse.quote(prompt[:500]) +
+           f"?width=1280&height=720&nologo=true&seed={seed}")
+    last = None
+    for attempt in range(2):
+        try:
+            return _download_picture(url, dest, timeout=75)
+        except Exception as exc:
+            last = exc
+            time.sleep(2)
+    log(f"AI picture nahi bani ({last}); illustrated panel use hoga.")
+    return None
+
+def acquire_scene_pictures(scenes, preset, source, work_dir, log,
+                           ref_images=None):
+    """Har scene ke liye picture lao. source: auto|pexels|ai|panels.
+    Progress log Roman Urdu mein. Scene['picture'] set hota hai."""
+    source = (source or "auto").strip().lower()
+    if source not in ("auto", "pexels", "ai", "panels"):
+        source = "auto"
+    ref_images = ref_images or []
+    pic_dir = work_dir / "pictures"
+    pic_dir.mkdir(parents=True, exist_ok=True)
+    got = {"ref": 0, "pexels": 0, "ai": 0, "panel": 0}
+    for i, scene in enumerate(scenes):
+        log(f"Scene {i + 1}/{len(scenes)} picture ban rahi hai…")
+        picture = None
+        if ref_images:
+            picture = Path(ref_images[i % len(ref_images)])
+            got["ref"] += 1
+        if picture is None and source in ("auto", "pexels"):
+            picture = fetch_pexels_scene(scene.get("image_search_query", ""), log)
+            if picture:
+                got["pexels"] += 1
+        if picture is None and source in ("auto", "ai") and \
+                scene.get("visual_type") != "title":
+            picture = fetch_ai_scene(scene.get("ai_image_prompt", ""),
+                                     seed=1000 + i * 17, log=log)
+            if picture:
+                got["ai"] += 1
+        if picture is None:
+            got["panel"] += 1
+            scene["picture"] = ""
+            scene["picture_source"] = "panel"
+            continue
+        dest = pic_dir / f"scene-{i:03d}.jpg"
+        try:
+            if Path(picture).resolve() != dest.resolve():
+                shutil.copyfile(picture, dest)
+            scene["picture"] = str(dest)
+        except Exception:
+            scene["picture"] = str(picture)
+        scene["picture_source"] = ("ref" if ref_images else
+                                   "pexels" if got["pexels"] else "ai")
+    log("Pictures tayyar: " +
+        ", ".join(f"{k} {v}" for k, v in got.items() if v) + ".")
+    return scenes
+
 # -------------------------------------------------------------------- voice
 async def _tts_one(text, voice, dest):
     import edge_tts  # installed from requirements.txt
@@ -2368,9 +3387,11 @@ def srt_time(seconds):
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def write_srt(scenes, durations, dest):
+def write_srt(scenes, durations, dest, offsets=None):
     lines, idx, clock = [], 1, 0.0
-    for scene, dur in zip(scenes, durations):
+    for si, (scene, dur) in enumerate(zip(scenes, durations)):
+        if offsets and si < len(offsets):
+            clock = offsets[si]
         words = scene["narration"].split()
         chunks = [" ".join(words[i:i + 8]) for i in range(0, len(words), 8)] or [""]
         step = dur / len(chunks)
@@ -2383,29 +3404,80 @@ def write_srt(scenes, durations, dest):
     return dest
 
 
+
+def _asset_file(folder, name):
+    """Bundled asset (sfx/music): binary na ho to .b64 se bana do."""
+    folder_path = BASE_DIR / "assets" / folder
+    dest = folder_path / name
+    if dest.is_file() and dest.stat().st_size > 0:
+        return dest
+    encoded = folder_path / (name + ".b64")
+    if encoded.is_file():
+        try:
+            folder_path.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(base64.b64decode(
+                "".join(encoded.read_text(encoding="ascii").split())))
+            return dest
+        except Exception:
+            return None
+    return None
+
 # ------------------------------------------------------------------- render
+
 def render_video(scene_images, audio_paths, durations, work_dir, out_path,
                  burn_captions, srt_path, use_nvenc, log, caption_style=None,
-                 audio_offsets=None):
+                 audio_offsets=None, background_music=False, zoom=False,
+                 transitions=None, sfx_events=None, sfx_volume=0.35,
+                 vfx=True, preset="general"):
+    """Clips render + smooth xfade transitions (black dip kabhi nahi) +
+    SFX mix + background music + captions burn.
+    transitions: har boundary ke liye (name, duration) list.
+    sfx_events: [(time_seconds, sfx_name)] final timeline par."""
     clips = []
     offsets = audio_offsets or [0.0] * len(scene_images)
-    for i, (img, audio, dur) in enumerate(zip(scene_images, audio_paths, durations)):
+    transitions = transitions or []
+    # har clip ko transition duration jitna lamba render karo (aakhri ke
+    # ilawa) taake xfade ke baad total duration wohi rahe
+    ext_durations = []
+    for i, dur in enumerate(durations):
+        extra = transitions[i][1] if i < len(transitions) else 0.0
+        ext_durations.append(dur + extra)
+    grade = {
+        "politics": "eq=contrast=1.06:saturation=1.08",
+        "bible": "eq=contrast=1.02:saturation=1.12:gamma_r=1.04:gamma_b=0.96",
+        "warning": "eq=contrast=1.05:saturation=1.05:gamma_r=1.03",
+        "documentary": "eq=contrast=1.08:saturation=0.92:gamma=0.98",
+        "finance": "eq=contrast=1.05:saturation=1.10",
+        "health": "eq=contrast=1.03:saturation=1.14:brightness=0.02",
+        "story": "eq=contrast=1.04:saturation=1.15:gamma_r=1.05:gamma_b=0.95",
+    }.get(preset, "eq=contrast=1.04:saturation=1.08")
+    for i, (img, audio) in enumerate(zip(scene_images, audio_paths)):
         offset = offsets[i] if i < len(offsets) else 0.0
+        dur = ext_durations[i]
         clip = work_dir / f"clip-{i:03d}.mp4"
-        frames = max(30, int(dur * 30))
-        zoom = 0.00045 if i % 2 == 0 else 0.0003
-        vf = (
-            "scale=1920:1080,"
-            f"zoompan=z='min(zoom+{zoom},1.09)':x='iw/2-(iw/zoom/2)':"
-            f"y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=30,"
-            f"fade=t=in:st=0:d=0.35,fade=t=out:st={max(0, dur - 0.35):.2f}:d=0.35,"
-            "format=yuv420p"
-        )
+        filters = ["scale=1920:1080"]
+        if zoom:
+            frames = max(30, int(dur * 30))
+            # slow zoom punch picture ke andar; text inset hai, crop nahi
+            # tez slow-pan: bara scale + crop harkat (zoompan slow tha)
+            # halka pan (2.5%) taake kinare ka text kabhi crop na ho:
+            # crop window zyada se zyada 48px idhar/udhar jata hai,
+            # layout ka text inset is se zyada hai
+            filters = ["scale=1968:1107",
+                       f"crop=1920:1080:x='24+24*sin(n/{frames}*3.14159)':y=13"]
+        if vfx:
+            filters.append(grade)
+            filters.append("vignette=angle=PI/5")
+            if preset in ("documentary", "story", "bible"):
+                filters.append("noise=alls=5:allf=t+u")
+        filters.append("format=yuv420p")
+        vf = ",".join(filters)
         encoder = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"] if use_nvenc \
             else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
-        cmd = [FFMPEG, "-y", "-v", "error", "-i", str(img),
+        cmd = [FFMPEG, "-y", "-v", "error", "-loop", "1", "-i", str(img),
                "-ss", f"{offset:.2f}", "-i", str(audio),
                "-vf", vf, *encoder, "-c:a", "aac", "-b:a", "160k",
+               "-ar", "44100", "-ac", "2",
                "-t", f"{dur:.2f}", "-r", "30", str(clip)]
         try:
             run(cmd)
@@ -2414,27 +3486,113 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
                 raise
             log("NVENC fail hua, CPU (libx264) par switch kar raha hoon…")
             use_nvenc = False
-            cmd = [FFMPEG, "-y", "-v", "error", "-i", str(img),
-                       "-ss", f"{offset:.2f}", "-i", str(audio),
-                       "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-                   "-c:a", "aac", "-b:a", "160k", "-t", f"{dur:.2f}", "-r", "30", str(clip)]
+            cmd = [FFMPEG, "-y", "-v", "error", "-loop", "1", "-i", str(img),
+                   "-ss", f"{offset:.2f}", "-i", str(audio),
+                   "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
+                   "-crf", "22", "-c:a", "aac", "-b:a", "160k",
+                   "-ar", "44100", "-ac", "2",
+                   "-t", f"{dur:.2f}", "-r", "30", str(clip)]
             run(cmd)
         clips.append(clip)
         log(f"Scene {i + 1}/{len(scene_images)} render ho gaya.")
 
-    concat_file = work_dir / "concat.txt"
-    concat_file.write_text(
-        "".join(f"file '{c.name}'\n" for c in clips), encoding="utf-8")
     joined = work_dir / "joined.mp4"
-    run([FFMPEG, "-y", "-v", "error", "-f", "concat", "-safe", "0",
-         "-i", concat_file.name, "-c", "copy", joined.name], cwd=work_dir)
+    joined_ok = False
+    if len(clips) > 1 and transitions:
+        try:
+            inputs = []
+            for clip in clips:
+                inputs += ["-i", clip.name]
+            fc, alabel, clock = [], "0:a", 0.0
+            # xfade ke liye har input ka timebase normalize karna lazmi hai,
+            # warna chained xfade frames gira deta hai (video chhoti ho jati)
+            for i in range(len(clips)):
+                fc.append(f"[{i}:v]fps=30,settb=AVTB,format=yuv420p[vv{i}]")
+            vlabel = "vv0"
+            for i in range(len(clips) - 1):
+                name, tdur = transitions[i] if i < len(transitions) else ("fade", 0.4)
+                clock += durations[i]
+                # clip tdur lamba render hua hai; transition usi extra tail
+                # mein hoti hai taake total duration aur audio sync barqarar rahe
+                offset = clock
+                fc.append(f"[{vlabel}][vv{i + 1}]xfade=transition={name}:"
+                          f"duration={tdur:.2f}:offset={offset:.2f}[v{i + 1}]")
+                fc.append(f"[{alabel}][{i + 1}:a]acrossfade=d={tdur:.2f}[a{i + 1}]")
+                vlabel, alabel = f"v{i + 1}", f"a{i + 1}"
+            encoder = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"] if use_nvenc \
+                else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+            run([FFMPEG, "-y", "-v", "error", *inputs,
+                 "-filter_complex", ";".join(fc),
+                 "-map", f"[{vlabel}]", "-map", f"[{alabel}]",
+                 *encoder, "-c:a", "aac", "-b:a", "160k",
+                 "-r", "30", joined.name], cwd=work_dir)
+            # sanity: video stream ki lambai expected ke qareeb honi chahiye,
+            # warna xfade ne frames giraye hain — concat fallback use karo
+            expected = sum(durations)
+            got = probe_video_duration(joined)
+            if abs(got - expected) > max(2.0, expected * 0.08):
+                raise RuntimeError(
+                    f"xfade duration mismatch: video {got:.1f}s, expected {expected:.1f}s")
+            joined_ok = True
+            log("Smooth transitions lag gaye (xfade, black dip nahi).")
+        except Exception as exc:
+            log(f"Transitions fail ({exc}); seedha join use hoga.")
+    if not joined_ok:
+        concat_file = work_dir / "concat.txt"
+        concat_file.write_text(
+            "".join(f"file '{c.name}'\n" for c in clips), encoding="utf-8")
+        run([FFMPEG, "-y", "-v", "error", "-f", "concat", "-safe", "0",
+             "-i", concat_file.name, "-c", "copy", joined.name], cwd=work_dir)
+
+    # SFX + background music mix (voice ke neeche, duck volume)
+    mixed = joined
+    sfx_events = [(t, n) for t, n in (sfx_events or []) if t >= 0]
+    music_path = _asset_file("music", "ambient.mp3") if background_music else None
+    if sfx_events or music_path:
+        try:
+            inputs = ["-i", joined.name]
+            filters = ["[0:a]volume=1.0[voice]"]
+            labels = ["[voice]"]
+            idx = 1
+            if music_path:
+                inputs += ["-stream_loop", "-1", "-i", str(music_path)]
+                filters.append(f"[{idx}:a]volume=0.07[music]")
+                labels.append("[music]")
+                idx += 1
+            for j, (when, sfx_name) in enumerate(sfx_events[:80]):
+                sfx_path = _asset_file("sfx", f"{sfx_name}.wav")
+                if not sfx_path:
+                    continue
+                inputs += ["-i", str(sfx_path)]
+                delay = int(when * 1000)
+                filters.append(
+                    f"[{idx}:a]volume={max(0.0, min(1.0, sfx_volume)):.2f},"
+                    f"adelay={delay}|{delay}[sfx{j}]")
+                labels.append(f"[sfx{j}]")
+                idx += 1
+            if len(labels) > 1:
+                filters.append(
+                    "".join(labels) +
+                    f"amix=inputs={len(labels)}:duration=first:"
+                    "dropout_transition=0:normalize=0[aout]")
+                mixed = work_dir / "mixed.mp4"
+                run([FFMPEG, "-y", "-v", "error", *inputs,
+                     "-filter_complex", ";".join(filters),
+                     "-map", "0:v", "-map", "[aout]",
+                     "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+                     mixed.name], cwd=work_dir)
+                log("SFX" + (" + background music" if music_path else "") +
+                    " mix ho gaya.")
+        except Exception as exc:
+            log(f"SFX/music mix fail ({exc}); asal audio use hogi.")
+            mixed = joined
 
     if burn_captions and srt_path and Path(srt_path).exists():
         try:
             style = caption_style or CAPTION_STYLES["general"]
             encoder = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"] if use_nvenc \
                 else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
-            run([FFMPEG, "-y", "-v", "error", "-i", joined.name,
+            run([FFMPEG, "-y", "-v", "error", "-i", mixed.name,
                  "-vf", f"subtitles={Path(srt_path).name}:force_style='{style}'",
                  *encoder, "-c:a", "copy", str(out_path)], cwd=work_dir)
             log("Captions video mein burn kar diye gaye.")
@@ -2442,21 +3600,27 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
         except RuntimeError as exc:
             log(f"Caption burn fail ({exc}); bina burn ki hui video save ho rahi hai. "
                 "SRT file alag se mojood hai.")
-    shutil.copyfile(joined, out_path)
+    shutil.copyfile(mixed, out_path)
     return out_path
-
-
 
 # ------------------------------------------------------------- preset extras
 CAPTION_STYLES = {
     "general": ("FontName=Arial,FontSize=20,Bold=1,PrimaryColour=&HFFFFFF,"
-                "OutlineColour=&H000000,Outline=2,Alignment=2,MarginV=42"),
+                "OutlineColour=&H000000,Outline=2,Alignment=2,MarginV=24"),
     "bible": ("FontName=Georgia,FontSize=17,Bold=1,PrimaryColour=&H00E0F6FF,"
               "OutlineColour=&H00182C3C,Outline=2,Alignment=2,MarginV=118"),
     "warning": ("FontName=Arial,FontSize=19,Bold=1,PrimaryColour=&H00FFFFFF,"
                 "OutlineColour=&H002A1EC4,Outline=2,Alignment=2,MarginV=96"),
     "politics": ("FontName=Arial,FontSize=18,Bold=1,PrimaryColour=&H005C2618,"
                  "OutlineColour=&H00FFFFFF,Outline=2,Alignment=2,MarginV=92"),
+    "documentary": ("FontName=Georgia,FontSize=19,Bold=1,PrimaryColour=&H00E8F4FF,"
+                    "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=52"),
+    "finance": ("FontName=Arial,FontSize=19,Bold=1,PrimaryColour=&H00FFFFFF,"
+                "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=52"),
+    "health": ("FontName=Arial,FontSize=19,Bold=1,PrimaryColour=&H00FFFFFF,"
+               "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=52"),
+    "story": ("FontName=Georgia,FontSize=19,Bold=1,PrimaryColour=&H00FFF2E0,"
+              "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=52"),
 }
 
 def _chapter_time(seconds):
@@ -2467,7 +3631,7 @@ def _chapter_time(seconds):
 def write_preset_extras(out_dir, preset, topic, channel, scenes, durations):
     """Preset ke hisaab se extra files: chapters / description / sources."""
     extras = {}
-    if preset in ("bible", "warning"):
+    if preset != "politics":
         lines, clock = [], 0.0
         for scene, dur in zip(scenes, durations):
             title = (scene.get("headline") or scene.get("title") or "Part").strip()
@@ -2475,8 +3639,9 @@ def write_preset_extras(out_dir, preset, topic, channel, scenes, durations):
             lines.append(f"{_chapter_time(clock)} {title}" + (f" ({ref})" if ref else ""))
             clock += dur
         path = out_dir / "chapters.txt"
-        path.write_text("\n".join(lines) + "\n\nNote: scripture references publish se "
-                        "pehle apni Bible se verify karein.\n", encoding="utf-8")
+        note = ("\n\nNote: scripture references publish se pehle apni Bible "
+                "se verify karein.\n" if preset in ("bible", "warning") else "\n")
+        path.write_text("\n".join(lines) + note, encoding="utf-8")
         extras["chapters"] = str(path)
     if preset == "politics":
         tags = "#USPolitics #Congress #Senate #PoliticsExplained #BreakingNews"
@@ -2510,6 +3675,60 @@ def write_preset_extras(out_dir, preset, topic, channel, scenes, durations):
 
 
 # --------------------------------------------------------------- orchestrator
+
+def _draw_sting(topic, channel, preset, kind="intro"):
+    """Logo/avatar sting intro, subscribe end card, chapter title card."""
+    W, H = 1920, 1080
+    theme = STYLE_THEMES.get(preset, STYLE_THEMES["general"])
+    accent = theme["accent"]
+    raw = _load_panel(_choose_panel({"narration": topic}, preset, 0))
+    img = darken(cover_crop(raw, W, H), 120) if raw is not None else \
+        gradient_image(W, H, accent, variant=1)
+    draw = ImageDraw.Draw(img, "RGBA")
+    avatar = BASE_DIR / "assets" / "avatar.png"
+    if avatar.exists() and kind in ("intro", "end"):
+        try:
+            av = Image.open(avatar).convert("RGBA").resize((300, 300), Image.LANCZOS)
+            mask = Image.new("L", (300, 300), 0)
+            ImageDraw.Draw(mask).ellipse([0, 0, 300, 300], fill=255)
+            img.paste(av, ((W - 300) // 2, 150), mask)
+            draw = ImageDraw.Draw(img, "RGBA")
+            draw.ellipse([(W - 300) // 2, 150, (W + 300) // 2, 450],
+                         outline=accent + (255,), width=8)
+        except Exception:
+            pass
+    if kind == "intro":
+        title = _display_channel(channel) or BRAND
+        sub = _shorten_phrase(topic, max_words=10)
+    elif kind == "end":
+        title = "Subscribe for More"
+        sub = "Like  ·  Share  ·  Comment your thoughts below"
+    else:
+        title = _shorten_phrase(topic, max_words=9)
+        sub = theme["kicker"]
+    tf, tlines = _fit_font(draw, title, 1500, 260, theme["font"], 96, min_size=54)
+    y = 520 if kind in ("intro", "end") else 430
+    for line in tlines[:2]:
+        draw.text(((W - draw.textlength(line, font=tf)) / 2, y), line,
+                  font=tf, fill=(255, 255, 255), stroke_width=2,
+                  stroke_fill=(0, 0, 0))
+        y += int(tf.size * 1.16)
+    draw.rectangle([W // 2 - 90, y + 14, W // 2 + 90, y + 26],
+                   fill=accent + (255,))
+    sf = font_style(46, "sans", bold=False)
+    draw.text(((W - draw.textlength(sub, font=sf)) / 2, y + 52), sub,
+              font=sf, fill=(240, 242, 248))
+    if kind == "end":
+        # subscribe button graphic
+        bw, bh = 520, 110
+        bx, by = (W - bw) // 2, y + 150
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=55,
+                               fill=(220, 30, 40, 255))
+        bf = font_style(54, "condensed")
+        draw.text(((W - draw.textlength("SUBSCRIBE", font=bf)) / 2, by + 26),
+                  "SUBSCRIBE", font=bf, fill=(255, 255, 255))
+    return img
+
 def generate(config, log=print):
     """
     config keys: topic, niche, preset(general/bible/warning/politics),
@@ -2542,7 +3761,7 @@ def generate(config, log=print):
     gender = str(config.get("voice", "male")).lower()
     if gender not in ("male", "female"):
         raise ValueError("Voice sirf male ya female ho sakti hai.")
-    preset = normalize_preset(config.get("preset", "general"))
+    preset = normalize_preset(config.get("preset", "auto"))
     try:
         minutes = float(config.get("minutes", 10))
     except (TypeError, ValueError):
@@ -2551,12 +3770,12 @@ def generate(config, log=print):
         raise ValueError("Length 1 se 60 minute ke darmiyan rakhein.")
     if len(config.get("script") or "") > 200000:
         raise ValueError("Script bohat lambi hai (max 200,000 characters).")
-    channel = (config.get("channel") or "My Channel").strip()
+    channel = _display_channel(config.get("channel"))
     color = hex_to_rgb(config.get("color", "#7c3aed"))
     demo = bool(config.get("demo"))
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    out_dir = BASE_DIR / "outputs" / slugify(channel, "channel") / f"{slugify(topic)}-{stamp}"
+    out_dir = BASE_DIR / "outputs" / slugify(channel or "videos", "videos") / f"{slugify(topic)}-{stamp}"
     work_dir = out_dir / "_work"
     work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2578,25 +3797,44 @@ def generate(config, log=print):
 
     # 1) Script / scenes
     user_script = (config.get("script") or "").strip()
+    if preset == "auto":
+        preset = suggest_style(user_script, topic)
+        log(f"Auto style: script samajh kar '{PRESETS[preset]['label']}' "
+            "style choose kiya gaya.")
+        if preset == "politics":
+            log("⚠️ FACT-CHECK: Politics video publish karne se pehle har "
+                "number/date verified source se check karein.")
     if demo:
         scenes = builtin_scenes(topic, niche, language, 3, preset)[:5]
         for s in scenes:  # keep demo short (~35-45s total)
             s["narration"] = " ".join(s["narration"].split()[:18])
+        scenes = enrich_scenes(scenes, preset, topic)
         log(f"Demo mode: 5 short scenes ({PRESETS[preset]['label']} preset).")
     elif config.get("voiceover_file") and not user_script:
-        scenes = builtin_scenes(topic, niche, language, minutes, preset)
+        scenes = enrich_scenes(
+            builtin_scenes(topic, niche, language, minutes, preset), preset, topic)
         log("Script nahi mili — title se scene structure bana liya hai, "
             "voiceover aap ki audio chalegi.")
     elif user_script:
-        scenes = enrich_scenes(scenes_from_user_script(user_script, topic, preset), preset, topic)
-        log(f"Aap ki apni script use ho rahi hai — {len(scenes)} scenes.")
+        scenes = llm_scene_plan(user_script, topic, niche, language,
+                                minutes, log, preset)
+        if scenes:
+            scenes = enrich_scenes(scenes, preset, topic)
+            log(f"AI brain ne aap ki script ka scene plan banaya — "
+                f"{len(scenes)} scenes.")
+        else:
+            scenes = enrich_scenes(
+                scenes_from_user_script(user_script, topic, preset),
+                preset, topic)
+            log(f"Aap ki apni script use ho rahi hai — {len(scenes)} scenes.")
     else:
         scenes = llm_scenes(topic, niche, language, minutes, log, preset)
         if scenes:
             scenes = enrich_scenes(scenes, preset, topic)
             log(f"AI script tayyar — {len(scenes)} scenes.")
         else:
-            scenes = builtin_scenes(topic, niche, language, minutes, preset)
+            scenes = enrich_scenes(
+                builtin_scenes(topic, niche, language, minutes, preset), preset, topic)
             log(f"Built-in basic script mode — {len(scenes)} scenes. "
                 "(Behtar script ke liye README dekhein: free Gemini/Groq key ya apni script paste karein.)")
 
@@ -2607,10 +3845,16 @@ def generate(config, log=print):
     (out_dir / "scenes.json").write_text(
         json.dumps(scenes, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # 2) Reference / stock images
+    # 2) Har scene ki asal picture: reference > Pexels > AI > panel
     ref_images = [Path(p) for p in config.get("ref_images", []) if Path(p).exists()]
-    if not ref_images:
-        ref_images = fetch_pexels_images(topic, min(8, len(scenes)), work_dir, log)
+    picture_source = str(config.get("picture_source") or "auto").lower()
+    if demo and picture_source == "auto":
+        picture_source = "panels"  # demo tez rakho, network par na ruko
+    scenes = acquire_scene_pictures(scenes, preset, picture_source,
+                                    work_dir, log, ref_images)
+    # scenes.json picture paths ke saath refresh
+    (out_dir / "scenes.json").write_text(
+        json.dumps(scenes, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # 3) Voiceover: team ki apni audio ho to wohi, warna TTS
     voiceover_file = config.get("voiceover_file")
@@ -2652,31 +3896,127 @@ def generate(config, log=print):
 
     # 4) Scene cards. Politics: har scene 3 reveal sub-frames mein
     # (headline -> photo -> infographic), reference wali build-in pacing.
-    scene_images, render_audio, render_durations, render_offsets = [], [], [], []
+    # 4) Animated scene frames: kinetic headline + infographic animation
+    # frame sequences, transitions aur SFX events ke saath.
+    motion = bool(config.get("motion_graphics", True))
+    infographics = bool(config.get("infographics", True))
+    sfx_on = bool(config.get("sfx", True))
+    vfx_on = bool(config.get("vfx", True))
+    transitions_on = bool(config.get("transitions", True))
+    for scene in scenes:
+        scene["vfx"] = vfx_on
+    transition_styles = {
+        "politics": ["fade", "smoothleft", "wipeleft", "dissolve"],
+        "bible": ["fade", "dissolve", "circleopen", "fade"],
+        "warning": ["fade", "wipeleft", "dissolve", "fade"],
+        "documentary": ["dissolve", "fade", "smoothright", "circleopen"],
+        "finance": ["smoothleft", "wipeleft", "fade", "slideright"],
+        "health": ["fade", "dissolve", "smoothleft", "fade"],
+        "story": ["dissolve", "circleopen", "fade", "smoothright"],
+    }.get(preset, ["fade", "smoothleft", "dissolve", "wipeleft"])
+    items = []  # dict(image, audio, duration, offset, transition, sfx)
+    silence = work_dir / "silence.wav"
+    run([FFMPEG, "-y", "-v", "error", "-f", "lavfi",
+         "-i", "anullsrc=r=44100:cl=stereo", "-t", "4", str(silence)])
+    caption_offsets = []
+    timeline = 0.0
+    if config.get("intro_sting", True) and not demo:
+        path = work_dir / "sting-intro.jpg"
+        _draw_sting(topic, channel, preset, "intro").save(path, quality=88)
+        items.append({"image": path, "audio": silence, "duration": 1.5,
+                      "offset": 0.0, "transition": ("fade", 0.45),
+                      "sfx": "riser"})
+        timeline += 1.5
     for i, scene in enumerate(scenes):
-        ref = ref_images[i % len(ref_images)] if ref_images else None
-        stages = [0, 1, 2] if preset == "politics" else [2]
-        for stage in stages:
-            img = draw_scene_card(scene, i, len(scenes), topic, channel,
-                                  color, ref, preset, reveal=stage)
-            path = work_dir / f"scene-{i:03d}-{stage}.jpg"
-            img.save(path, quality=88)
-            scene_images.append(path)
-            render_audio.append(audio_paths[i])
-            render_durations.append(durations[i] / len(stages))
-            render_offsets.append(scene_offsets[i] +
-                                  durations[i] * stage / len(stages))
-    log(f"{len(scene_images)} scene cards (motion graphics / infographics) tayyar.")
+        if (config.get("chapter_cards", True) and len(scenes) >= 12
+                and i > 0 and i % 8 == 0):
+            path = work_dir / f"chapter-{i:03d}.jpg"
+            _draw_sting(scene["headline"], channel, preset,
+                        "chapter").save(path, quality=88)
+            items.append({"image": path, "audio": silence, "duration": 1.2,
+                          "offset": 0.0, "transition": ("fade", 0.4),
+                          "sfx": "pop"})
+            timeline += 1.2
+        caption_offsets.append(timeline)
+        ref = scene.get("picture") or None
+        if durations[i] > 3.2 and preset not in ("bible", "warning"):
+            first = min(1.4, durations[i] * 0.25)
+            stages = [(0, first), (1, durations[i] - first)]
+        else:
+            stages = [(2, durations[i])]
+        elapsed = 0.0
+        for stage_i, (stage, stage_dur) in enumerate(stages):
+            animate = (motion or infographics) and stage_dur > 1.5
+            if animate:
+                anim = [(0.3, 0.32), (0.65, 0.32),
+                        (1.0, stage_dur - 0.64)]
+            else:
+                anim = [(1.0, stage_dur)]
+            for anim_i, (progress, anim_dur) in enumerate(anim):
+                img = draw_scene_card(scene, i, len(scenes), topic, channel,
+                                      color, ref, preset, reveal=stage,
+                                      progress=progress)
+                path = work_dir / f"scene-{i:03d}-{stage}-{anim_i}.jpg"
+                img.save(path, quality=88)
+                is_last_anim = anim_i == len(anim) - 1
+                is_last_stage = stage_i == len(stages) - 1
+                if not is_last_anim:
+                    transition = ("fade", 0.14)
+                elif not is_last_stage:
+                    transition = ("fade", 0.28)
+                elif i < len(scenes) - 1 or config.get("end_card", True):
+                    transition = (transition_styles[i % len(transition_styles)],
+                                  0.5)
+                else:
+                    transition = None
+                sfx_name = None
+                if sfx_on and anim_i == 0 and stage_i == 0 and i > 0:
+                    impact = bool(re.search(r"!|never|breaking|shocker|warning",
+                                            scene["headline"], re.I))
+                    sfx_name = "boom" if impact else "whoosh"
+                elif sfx_on and anim_i == 0 and stage_i == 1:
+                    sfx_name = "pop"
+                elif sfx_on and is_last_anim and stage_i == len(stages) - 1 \
+                        and (scene.get("vote") or scene.get("big_number")):
+                    sfx_name = "ding"
+                items.append({"image": path, "audio": audio_paths[i],
+                              "duration": anim_dur,
+                              "offset": scene_offsets[i] + elapsed,
+                              "transition": transition, "sfx": sfx_name,
+                              "at": timeline})
+                elapsed += anim_dur
+                timeline += anim_dur
+    if config.get("end_card", True) and not demo:
+        path = work_dir / "sting-end.jpg"
+        _draw_sting(topic, channel, preset, "end").save(path, quality=88)
+        items.append({"image": path, "audio": silence, "duration": 2.5,
+                      "offset": 0.0, "transition": None, "sfx": "ding",
+                      "at": timeline})
+        timeline += 2.5
+    scene_images = [it["image"] for it in items]
+    render_audio = [it["audio"] for it in items]
+    render_durations = [it["duration"] for it in items]
+    render_offsets = [it["offset"] for it in items]
+    render_transitions = [it["transition"] for it in items[:-1]] \
+        if transitions_on else []
+    if not transitions_on:
+        render_transitions = []
+    else:
+        render_transitions = [t or ("fade", 0.3) for t in render_transitions]
+    sfx_events = [(it.get("at", 0.0), it["sfx"]) for it in items
+                  if it.get("sfx")] if sfx_on else []
+    log(f"{len(scene_images)} animated scene frames (motion graphics / infographics) tayyar.")
 
     # 5) Captions + thumbnails
-    srt_path = write_srt(scenes, durations, out_dir / "captions.srt")
+    srt_path = write_srt(scenes, durations, out_dir / "captions.srt", offsets=caption_offsets)
     # copy SRT into work dir so the subtitles filter can use a simple name
     shutil.copyfile(srt_path, work_dir / "captions.srt")
     watermark = (BASE_DIR / "assets" / "avatar.png") \
         if config.get("avatar_watermark") else None
     thumb_text = " ".join(str(config.get("thumb_text") or "").split())[:60]
-    thumbs = make_thumbnails(topic, channel, color,
-                             ref_images[0] if ref_images else None, out_dir,
+    best_picture = next((sc.get("picture") for sc in scenes
+                         if sc.get("picture")), None)
+    thumbs = make_thumbnails(topic, channel, color, best_picture, out_dir,
                              watermark=watermark, preset=preset,
                              thumb_text=thumb_text)
     extras = write_preset_extras(out_dir, preset, topic, channel, scenes, durations)
@@ -2693,8 +4033,15 @@ def generate(config, log=print):
     render_video(scene_images, render_audio, render_durations, work_dir,
                  video_path, bool(burn), work_dir / "captions.srt",
                  bool(config.get("use_nvenc")), log,
-                 caption_style=CAPTION_STYLES[preset],
-                 audio_offsets=render_offsets)
+                 caption_style=CAPTION_STYLES.get(preset, CAPTION_STYLES['general']),
+                 audio_offsets=render_offsets,
+                 background_music=bool(config.get("background_music")),
+                 zoom=bool(config.get("vfx", True)) and preset in
+                      ("general", "documentary", "finance", "health", "story"),
+                 transitions=render_transitions,
+                 sfx_events=sfx_events,
+                 sfx_volume=float(config.get("sfx_volume", 0.35)),
+                 vfx=vfx_on, preset=preset)
 
     result = {
         "out_dir": str(out_dir),
