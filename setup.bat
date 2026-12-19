@@ -136,7 +136,9 @@ if not errorlevel 1 goto :extract_ffmpeg
 echo   PowerShell download nakaam. curl se koshish ho rahi hai...
 where curl.exe >nul 2>nul
 if errorlevel 1 exit /b 1
-curl.exe -L --fail --retry 2 -o "bin\ffmpeg.zip" "%~1"
+rem Fast-fail: server 503 de ya download ruk jaye to 10 minute intezaar nahi,
+rem foran fail ho kar agli koshish (doosri jagah) shuru ho jati hai.
+curl.exe -L --fail --retry 2 --retry-delay 5 --retry-max-time 30 --connect-timeout 20 --speed-time 30 --speed-limit 10240 -o "bin\ffmpeg.zip" "%~1"
 if errorlevel 1 exit /b 1
 
 :extract_ffmpeg

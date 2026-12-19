@@ -1,7 +1,7 @@
 {
   "app": "Abid Grow More CineForge",
-  "version": "2.2.1",
-  "notes": "v2.2.1: FFmpeg fix — start ab FFmpeg check karke setup khud chala deta hai, setup FFmpeg do jagah se download karne ki koshish karta hai (gyan.dev, phir GitHub), aur FFmpeg na ho to tool ki screen par saaf Roman Urdu warning aati hai. Agar video par 'FFmpeg nahi mila' error aaya tha to update ke baad start dobara chalayein, setup khud FFmpeg download kar dega. Aap ki videos, API keys aur avatar mehfooz rahenge.",
+  "version": "2.2.2",
+  "notes": "v2.2.2: FFmpeg download fix — agar ek jagah (gyan.dev) se download fail ho to tool ab 10 minute intezaar nahi karega, foran doosri jagah (GitHub) se koshish karega. Agar setup 'Retrying in 600 seconds' par ruka hua hai to woh window band karke tool kholein, update lagayein, phir start dobara chalayein — FFmpeg khud download ho jayega. Aap ki videos, API keys aur avatar mehfooz rahenge.",
   "include_avatar": false,
   "files": [
     {
@@ -26,12 +26,12 @@
     },
     {
       "path": "README.md",
-      "sha256": "0e2a1df7df6f74f9571a47942aa61c72fbe081c313ff5b4e55230522386ff61f",
-      "size": 20715
+      "sha256": "634ce7885b2d5220e685c0a9db8dbeb78746171e1d1dbe3cf86c23bd93d72d80",
+      "size": 21081
     },
     {
       "path": "VERSION",
-      "sha256": "fe650098093fad42070e8a2cacfb216a6c416af57bd26dd6ff479fef69f8bc71",
+      "sha256": "91930425f31d5132e78e0ad7195620e435121a2fdf87cf655f8323aa45ae0468",
       "size": 6
     },
     {
@@ -46,8 +46,8 @@
     },
     {
       "path": "setup.bat",
-      "sha256": "37b0b4068bec4068b3eaddc58b4fc3d6948c00cbbb948b779d5ed1ad31ebcfb1",
-      "size": 6479
+      "sha256": "d8ed5447931f48dc46dd51846a972855064d51d70af7d3d1be468deab212c306",
+      "size": 6721
     },
     {
       "path": "start.sh",
