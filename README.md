@@ -1,6 +1,20 @@
-# 🎬 Abid Grow More CineForge — HD Video Maker (v2.1.0)
+# 🎬 Abid Grow More CineForge — HD Video Maker (v2.2.0)
 
-Abid ke liye banaya gaya **free** HD video maker tool. Topic dein, aur tool khud banata hai:
+Abid ke liye banaya gaya **free** HD video maker tool.
+
+## ⭐ Naya 3-step workflow (v2.2 — team ke liye yehi hai)
+
+**Pictures team ne nahi deni, na hi Abid ne.** Sirf ye 3 kaam karein, baaki sab tool khud karega:
+
+1. **Script dein** — box mein paste karein ya `.txt` file select karein. Title khaali chhor dein to script ki pehli line se khud ban jayega.
+2. **Voiceover dein** — apni audio file (mp3/wav/m4a) drag-drop ya select karein, play karke sun bhi sakte hain. Audio na dein to tool khud voiceover bana dega (English/Spanish/German, male/female).
+3. **Editing style chunein** — Bible / Warning / Politics / General, phir **▶ Video Banao** dabayein.
+
+Us ke baad sab automatic hai: visuals, illustrated characters, backgrounds, charts/infographics, captions (SRT + burn option), thumbnail ke 3 variants, aur 1920×1080 HD render. Script se tool khud headline, vote numbers, bare stats, scripture references aur thumbnail ke 3–5 alfaaz nikaal leta hai. Voiceover audio ho to video ki lambai bilkul audio jitni hogi aur scenes/captions script ke alfaaz ke hisaab se audio par align honge (captions takreeban timing par hain — lafz-ba-lafz sync nahi). Reference images sirf Advanced options mein hain, bilkul optional.
+
+**Batch (kai videos ek saath):** CSV columns `script_file,voiceover_file,preset,title` — script aur voiceover files tool ke folder ya `uploads` folder mein rakhein, har row ek video banegi.
+
+Purana tareeqa bhi mojood hai — sirf topic dein, aur tool khud banata hai:
 
 - ✍️ **Script** (auto, ya apni script paste karein)
 - 🎙️ **Voiceover** — English / Spanish / German, male ya female
@@ -31,13 +45,13 @@ Tool khulte hi sab se upar **preset cards** nazar aayenge. Channel ki type ke hi
 - **Warning:** "7 DANGEROUS Things Christians Do…" · "NEVER Allow These 5 People…" · "How to Spot an Evil Person"
 - **Politics:** "98-1 Senate Vote Shocks Washington" · "56-44 — Now the Court Steps In" · "House Passed the Bill 344-74 — Then Everything Changed"
 
-### 🖼️ Thumbnail formula (v2.1 — reference channels jaisa)
+### 🖼️ Thumbnail formula (v2.2 — AI illustrated characters ke saath)
 Thumbnail par **poora title kabhi nahi** likha jata. Sirf **3–5 bare alfaaz**, bohat bare condensed caps mein, taake mobile par chhoti screen mein bhi parha jaye. Tool title se khud hook nikaalta hai (masalan "7 Dangerous Things Christians Do at Funerals" → **NEVER DO THIS! / AT FUNERALS**). UI mein **"Thumbnail text (3–5 words)"** wala box bhi hai: khaali chhorein to auto suggestion lagegi (topic likhte hi neeche suggestion nazar aayegi), ya apne 3–5 alfaaz likh dein. Batch CSV mein bhi `thumb_text` column de sakte hain.
 - **Bible/Faith:** parchment background, bara robed character + pareshan aadmi, kaala text, **sirf ek lafz laal** (masalan GOD). Koi chhota text/badge nahi.
 - **Warning:** beige kamra, laal robe wala character ungli upar, pareshan aadmi, chhota stick-figure mascot kitaab ke saath, bara laal teer, aur key phrase **safed text laal box** mein. "NEVER" taqreeban har thumbnail mein.
 - **US Politics:** upar cream banner mein kaala + laal bara text aur **bara number** (masalan 98-1), neeche Capitol ke saamne do suited figures aamne saamne, FILES folder / gavel / laal X wala document. Kisi asal shakhs ka chehra nahi banta.
 - Har preset ke **3 variants** milte hain — alfaaz ka zor, layout aur character pose teeno alag.
-- **Reference image** upload karein to woh thumbnail mein character/background panel ke tor par lag jayegi — asal tasveer se look aur behtar hoga. Characters Pillow vector art hain, AI painting nahi.
+- Characters ab **AI-illustrated sprites** hain (robed figure, pareshan aadmi, laal robe wala warning character, do suited politicians) — tool ke andar mojood hain, team ko koi picture nahi deni. Reference image Advanced mein dein to woh panel ke tor par lag sakti hai, lekin zaroori bilkul nahi.
 
 ### ⚠️ Politics preset — FACT-CHECK LAZMI HAI
 Tool script, charts aur thumbnail bana dega, lekin **har number, date aur khabar publish karne se pehle verified source se check karein.** Output folder mein `sources.txt` checklist milegi — ek banda har daaway ke saamne source link likh kar tick kare, phir hi upload karein. Ghalat khabar channel ko nuqsan de sakti hai.

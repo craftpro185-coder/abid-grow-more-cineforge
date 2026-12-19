@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Abid Grow More CineForge — HD Video Maker (v2.1.0)
+Abid Grow More CineForge — HD Video Maker (v2.2.0)
 Core pipeline: script -> voiceover -> motion-graphic scenes -> captions
 -> thumbnails -> 1920x1080 MP4 render with FFmpeg.
 
@@ -13,6 +13,7 @@ Free resources only:
 No keys are embedded in this code. Never share your keys with anyone.
 """
 import asyncio
+import base64
 import json
 import math
 import os
@@ -31,6 +32,50 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 BASE_DIR = Path(__file__).resolve().parent
 BRAND = "Abid Grow More CineForge"
+
+# ------------------------------------------------- character sprites (v2.2)
+# AI-illustrated characters, transparent PNG. GitHub par binary nahi ja
+# sakta is liye har sprite assets/characters/<name>.png.b64 (text) mein bhi
+# hai; PNG na ho to b64 se khud ban jata hai (avatar wala hi tareeqa).
+_SPRITE_CACHE = {}
+
+def _load_sprite(name):
+    if name in _SPRITE_CACHE:
+        return _SPRITE_CACHE[name]
+    folder = BASE_DIR / "assets" / "characters"
+    png = folder / f"{name}.png"
+    if not png.is_file():
+        encoded = folder / f"{name}.png.b64"
+        if encoded.is_file():
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                png.write_bytes(base64.b64decode(
+                    "".join(encoded.read_text(encoding="ascii").split())))
+            except Exception:
+                pass
+    sprite = None
+    if png.is_file():
+        try:
+            sprite = Image.open(png).convert("RGBA")
+        except Exception:
+            sprite = None
+    _SPRITE_CACHE[name] = sprite
+    return sprite
+
+def _paste_sprite(img, name, cx, bottom, height, scale=1):
+    """Sprite ko img par lagao: centre cx, neechay bottom, di gayi height.
+    Coordinates logical hain; scale thumbnail supersample ke liye hai.
+    Sprite na mile to False (caller drawn character use karega)."""
+    sprite = _load_sprite(name)
+    if sprite is None:
+        return False
+    h = max(10, int(height * scale))
+    w = max(10, int(sprite.width * h / sprite.height))
+    resized = sprite.resize((w, h), Image.LANCZOS)
+    img.paste(resized, (int(cx * scale - w / 2), int(bottom * scale - h)),
+              resized)
+    return True
+
 
 VOICES = {
     ("en", "male"): "en-US-ChristopherNeural",
@@ -129,6 +174,9 @@ FONT_STYLES = {
                   ["/usr/share/fonts/truetype/noto/NotoSans-CondensedExtraBold.ttf",
                    "/usr/share/fonts/truetype/noto/NotoSans-CondensedBold.ttf",
                    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]),
+    "mono": (["courbd.ttf", "cour.ttf"],
+             ["/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+              "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"]),
     "sans": (["segoeuib.ttf", "segoeui.ttf", "arialbd.ttf", "arial.ttf"],
              ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
               "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]),
@@ -350,7 +398,11 @@ def _topic_count(topic, default=7):
 def preset_scenes(topic, niche, language, target_minutes, preset):
     tpl = PRESET_TEMPLATES[preset].get(language, PRESET_TEMPLATES[preset]["en"])
     total_words = int(target_minutes * WORDS_PER_MINUTE.get(language, 145))
-    count = max(5, min(60, round(total_words / 75)))
+    # Politics: chhoti scenes (~55 alfaaz) + 3 reveal layouts = har layout
+    # takreeban 5-10 second, reference channel wali pacing.
+    per_scene = 55 if preset == "politics" else 75
+    count = max(5, min(90 if preset == "politics" else 60,
+                       round(total_words / per_scene)))
     numbers = _topic_numbers(topic)
     number = numbers[0].strip() if numbers else "[NUMBER — FACT CHECK KAREIN]"
     fmt = {"topic": topic, "niche": niche or "", "number": number,
@@ -378,30 +430,78 @@ def preset_scenes(topic, niche, language, target_minutes, preset):
             scene["reference"] = SCRIPTURE_PLACEHOLDERS[i % len(SCRIPTURE_PLACEHOLDERS)]
             scene["kicker"] = "BIBLICAL WARNING — VERSE CHECK" if preset == "warning" else "TODAY'S PROMISE"
         if preset == "politics":
-            scene["kicker"] = "US POLITICS EXPLAINED"
+            scene["kicker"] = ["CAPITOL HILL - BREAKING VOTE", "REWIND ONE DAY",
+             "THE NUMBERS", "WASHINGTON, D.C.", "WHAT HAPPENS NEXT",
+             "THE TIMELINE", "BY THE NUMBERS", "THE DEADLINE"][i % 8]
             scene["big_number"] = number
-            scene["data_type"] = ["big_number", "vote_bars", "timeline", "seat_dots"][i % 4]
-            scene["source"] = "Source: [apna verified source yahan likhein]"
+            scene["data_type"] = ["big_number", "house_dots", "vote_bars", "senate_dots",
+             "map", "clock", "document", "big_stat", "timeline"][i % 9]
+            scene["highlight"] = number if number in scene["headline"] else ""
+            scene["source"] = "Source: [verified source] (date)"
         scenes.append(scene)
     return scenes
 
+_SCRIPTURE_RE = re.compile(
+    r"\b(Genesis|Exodus|Psalms?|Proverbs|Ecclesiastes|Isaiah|Jeremiah|"
+    r"Matthew|Mark|Luke|John|Romans|Hebrews|James|Revelation|"
+    r"1\s?Corinthians|2\s?Corinthians|Galatians|Ephesians|Philippians)"
+    r"\s+\d{1,3}:\d{1,3}(?:\s*[-–]\s*\d{1,3})?", re.I)
+
 def enrich_scenes(scenes, preset, topic):
-    """User/LLM script ko bhi preset ki shakal dein (headline/reference/data)."""
+    """User/LLM script ko bhi preset ki shakal dein (headline/reference/data).
+    Script intelligence: headline, scripture ref, vote numbers, stat,
+    kicker aur highlighter phrase script text se khud nikaale jate hain —
+    team ko sirf script deni hai, pictures/charts tool khud banata hai."""
     if preset == "general":
         return scenes
     numbers = _topic_numbers(topic)
     number = numbers[0].strip() if numbers else "[NUMBER — FACT CHECK KAREIN]"
     for i, s in enumerate(scenes):
-        s.setdefault("headline", s.get("title", topic))
+        text = s.get("narration", "")
+        if not s.get("headline"):
+            first = re.split(r"(?<=[.!?])\s", text.strip())[0].strip()
+            s["headline"] = (first[:92] + "…") if len(first) > 92 else \
+                (first or s.get("title", topic))
+        ref_match = _SCRIPTURE_RE.search(text)
+        if ref_match:
+            s["reference"] = ref_match.group(0)
+        vote = re.search(r"\d+\s*[-–]\s*\d+", text)
+        if vote:
+            s["big_number"] = vote.group(0).replace(" ", "")
+            s["highlight"] = vote.group(0)
+        stat = re.search(r"\$?[\d,.]+\s*(?:million|billion|pages|votes|seats)",
+                         text, re.I)
+        if stat and not vote:
+            s["big_number"] = stat.group(0).upper()
+            s["highlight"] = stat.group(0)
+            if preset == "politics":
+                s["data_type"] = "big_stat"
+        low = text.lower()
+        if preset == "politics":
+            if "rewind" in low or "yesterday" in low or "one day" in low:
+                s["kicker"] = "REWIND ONE DAY"
+            elif "deadline" in low or "clock" in low or "hours left" in low:
+                s["kicker"] = "THE DEADLINE"; s["data_type"] = "clock"
+            elif "map" in low or "states" in low:
+                s["data_type"] = "map"
+            elif "document" in low or "files" in low or "pages" in low:
+                s.setdefault("data_type", "document")
+            src = re.search(r"[Ss]ource:\s*([^\n.]{3,60})", text)
+            if src:
+                s["source"] = "Source: " + src.group(1).strip()
         s["preset"] = preset
         if preset in ("bible", "warning"):
             s.setdefault("reference", SCRIPTURE_PLACEHOLDERS[i % len(SCRIPTURE_PLACEHOLDERS)])
             s.setdefault("kicker", "BIBLICAL WARNING — VERSE CHECK" if preset == "warning" else "TODAY'S PROMISE")
         if preset == "politics":
-            s.setdefault("kicker", "US POLITICS EXPLAINED")
+            s.setdefault("kicker", ["CAPITOL HILL - BREAKING VOTE", "REWIND ONE DAY",
+             "THE NUMBERS", "WASHINGTON, D.C.", "WHAT HAPPENS NEXT",
+             "THE TIMELINE", "BY THE NUMBERS", "THE DEADLINE"][i % 8])
             s.setdefault("big_number", number)
-            s.setdefault("data_type", ["big_number", "vote_bars", "timeline", "seat_dots"][i % 4])
-            s.setdefault("source", "Source: [apna verified source yahan likhein]")
+            s.setdefault("data_type", ["big_number", "house_dots", "vote_bars", "senate_dots",
+             "map", "clock", "document", "big_stat", "timeline"][i % 9])
+            s.setdefault("highlight", number if number in s.get("headline", "") else "")
+            s.setdefault("source", "Source: [verified source] (date)")
     return scenes
 
 def preset_llm_instruction(preset):
@@ -412,11 +512,32 @@ def preset_llm_instruction(preset):
     }.get(preset, "")
 
 
-def scenes_from_user_script(script, topic):
+def scenes_from_user_script(script, topic, preset="general"):
     paras = [p.strip() for p in re.split(r"\n\s*\n", script) if p.strip()]
-    if len(paras) == 1 and len(script.split()) > 90:  # split into ~75-word scenes
+    per = 55 if preset == "politics" else 75
+    if len(paras) == 1 and len(script.split()) > 90:
         words = script.split()
-        paras = [" ".join(words[i:i + 75]) for i in range(0, len(words), 75)]
+        paras = [" ".join(words[i:i + per]) for i in range(0, len(words), per)]
+    elif len(paras) > 1:
+        # lambe paragraphs ko scene size par todo, chhote jod do
+        # Har paragraph aam tor par apna scene hai (visual variety);
+        # sirf bohat chhote paragraphs aglay ke saath jodte hain, aur
+        # bohat lambe paragraph scene size par toot-te hain.
+        merged, buf = [], ""
+        for para in paras:
+            buf = (buf + " " + para).strip()
+            while len(buf.split()) > per * 1.6:
+                words = buf.split()
+                merged.append(" ".join(words[:per]))
+                buf = " ".join(words[per:])
+            if len(buf.split()) >= 14:
+                merged.append(buf); buf = ""
+        if buf:
+            if merged and len(buf.split()) < 18:
+                merged[-1] += " " + buf
+            else:
+                merged.append(buf)
+        paras = merged or paras
     scenes = []
     for i, p in enumerate(paras):
         first = re.split(r"[.!?]", p)[0].strip()
@@ -527,14 +648,14 @@ def darken(img, alpha=120):
     return Image.blend(img, overlay, alpha / 255)
 
 
-def draw_scene_card(scene, index, total, topic, channel, color, ref_image=None, preset="general"):
+def draw_scene_card(scene, index, total, topic, channel, color, ref_image=None, preset="general", reveal=2):
     """1920x1080 scene card. Preset ke hisaab se layout badalta hai."""
     if preset == "bible":
         return _draw_bible_scene(scene, index, total, topic, channel, ref_image)
     if preset == "warning":
         return _draw_warning_scene(scene, index, total, topic, channel, ref_image)
     if preset == "politics":
-        return _draw_politics_scene(scene, index, total, topic, channel, ref_image)
+        return _draw_politics_scene(scene, index, total, topic, channel, ref_image, reveal=reveal)
     W, H = 1920, 1080
     if ref_image:
         img = darken(cover_crop(Image.open(ref_image), W, H), 105)
@@ -665,6 +786,9 @@ def _illustrated_panel(w, h, variant=0, ref_image=None):
         ly = by - bh // 2 + int(bh * 1.3 * t)
         draw.line([(bx - bw + 26, ly - int(bh * .18)), (bx - 24, ly)], fill=(170, 145, 105, 255), width=5)
         draw.line([(bx + 24, ly), (bx + bw - 26, ly - int(bh * .18))], fill=(170, 145, 105, 255), width=5)
+    # AI illustrated character panel ke andar (sprite ho to)
+    _paste_sprite(img, "robed", int(w * 0.56), h, int(h * 0.82), 1)
+    draw = ImageDraw.Draw(img, "RGBA")
     # dove-like bird shapes
     for i, (dx, dy, s) in enumerate([(0.16, 0.18, 1.0), (0.28, 0.12, 0.7), (0.86, 0.14, 0.8)]):
         cx, cy = int(w * dx), int(h * dy)
@@ -800,12 +924,15 @@ def _draw_warning_scene(scene, index, total, topic, channel, ref_image=None):
         _paste_rounded(img, panel, (1230, 150, 1850, 850), radius=28)
         draw = ImageDraw.Draw(img, "RGBA")
     else:
-        poses = ["sad", "warn", "point", "pray"]
-        _stick_figure(draw, 1540, 540, s=1.18, pose=poses[index % 4], color=ink)
-        if index % 3 == 1:  # second smaller figure (group feel)
-            _stick_figure(draw, 1320, 620, s=0.72, pose="sad", color=(96, 82, 66))
+        # AI illustrated characters: laal robe wala + pareshan aadmi
+        if not _paste_sprite(img, "red_robed", 1580, 960, 800, 1):
+            poses = ["sad", "warn", "point", "pray"]
+            _stick_figure(draw, 1540, 540, s=1.18, pose=poses[index % 4], color=ink)
+        if not _paste_sprite(img, "worried", 1245, 960, 520, 1):
+            _stick_figure(draw, 1245, 640, s=0.72, pose="sad", color=(96, 82, 66))
+        draw = ImageDraw.Draw(img, "RGBA")
         # red warning triangle
-        tx, ty = 1720, 210
+        tx, ty = 1170, 215
         draw.polygon([(tx, ty - 78), (tx - 82, ty + 62), (tx + 82, ty + 62)],
                      outline=red, width=14)
         draw.text((tx - 13, ty - 34), "!", font=font_style(84, "condensed"), fill=red)
@@ -854,6 +981,12 @@ def _vote_bars(draw, box, topic, scene):
                                radius=12, fill=col + (255,))
         draw.text((x0 + 146 + max(bw, 26), by), f"{val:g}",
                   font=font_style(52, "condensed"), fill=col)
+    # dashed 2/3 threshold line
+    tx = x0 + 130 + int((x1 - x0 - 300) * 2 / 3)
+    for yy in range(y0 + 70, y0 + 330, 26):
+        draw.line([(tx, yy), (tx, yy + 15)], fill=(18, 18, 20), width=5)
+    draw.text((tx - 70, y0 + 336), "2/3 NEEDED", font=font_style(32, "condensed"),
+              fill=(18, 18, 20))
     draw.text((x0, y1 - 52), "Numbers publish se pehle verify karein.",
               font=font_style(32, "sans", bold=False), fill=(150, 40, 40))
 
@@ -892,90 +1025,364 @@ def _timeline_card(draw, box):
                      outline=(255, 255, 255), width=5)
         draw.text((cx - 12, ly - 24), str(i + 1), font=font_style(40, "condensed"),
                   fill=(255, 255, 255))
-        tw = draw.textlength(step, font=font_style(36, "sans"))
-        draw.text((cx - tw / 2, ly + 52), step, font=font_style(36, "sans"), fill=(30, 30, 30))
+        tw = draw.textlength(step, font=font_style(30, "sans"))
+        draw.text((cx - tw / 2, ly + 52), step, font=font_style(30, "sans"), fill=(30, 30, 30))
 
-def _draw_politics_scene(scene, index, total, topic, channel, ref_image=None):
+def _vote_pair(topic, scene):
+    vote = re.search(r"(\d+)\s*[-–]\s*(\d+)",
+                     str(scene.get("big_number") or "")) or \
+        re.search(r"(\d+)\s*[-–]\s*(\d+)", topic or "")
+    if vote:
+        return float(vote.group(1)), float(vote.group(2))
+    nums = []
+    for raw in _topic_numbers(topic)[:2]:
+        try:
+            nums.append(float(raw.replace("$", "").replace(",", "").rstrip("BMKbm")))
+        except Exception:
+            pass
+    if len(nums) >= 2:
+        return nums[0], nums[1]
+    return (nums[0] if nums else 67.0), 33.0
+
+def _tracked_text(draw, xy, text, fnt, fill, tracking=6):
+    x, y = xy
+    for ch in text:
+        draw.text((x, y), ch, font=fnt, fill=fill)
+        x += draw.textlength(ch, font=fnt) + tracking
+    return x
+
+def _tracked_width(draw, text, fnt, tracking=6):
+    return sum(draw.textlength(ch, font=fnt) + tracking for ch in text)
+
+def _highlight_headline(draw, headline, x, y, max_w, highlight=""):
+    """Serif black headline, key phrase ke peechay pale-yellow highlighter."""
+    fnt, lines = _fit_font(draw, headline, max_w, 270, "serif", 96, min_size=48)
+    hl = (highlight or "").strip()
+    if not hl or hl.lower() not in headline.lower():
+        dated = re.search(r"(\d+\s*[-–]\s*\d+|\$[\d,.]+[BMK]?|\d{1,2}\s+"
+                          r"(?:January|February|March|April|May|June|July|August|"
+                          r"September|October|November|December)|\d[\d,.]*\s*"
+                          r"(?:million|billion|pages|votes?|seats?))",
+                          headline, re.I)
+        hl = dated.group(1) if dated else " ".join(headline.split()[-2:])
+    for line in lines[:3]:
+        idx = line.lower().find(hl.lower())
+        if idx >= 0:
+            pre = line[:idx]
+            hx = x + draw.textlength(pre, font=fnt)
+            hw = draw.textlength(line[idx:idx + len(hl)], font=fnt)
+            draw.rectangle([hx - 8, y + fnt.size * 0.16, hx + hw + 8,
+                            y + fnt.size * 1.02], fill=(252, 238, 150, 255))
+        draw.text((x, y), line, font=fnt, fill=(18, 18, 20))
+        y += int(fnt.size * 1.16)
+    return y
+
+def _dot_grid(draw, box, total, yes, no, cols, title, threshold_label):
+    x0, y0, x1, y1 = box
+    draw.text((x0, y0), title, font=font_style(40, "condensed"),
+              fill=(24, 42, 92))
+    rows = math.ceil(total / cols)
+    gx = (x1 - x0 - 20) / cols
+    gy = min(58, (y1 - y0 - 310) / max(rows, 1))
+    r = max(7, min(17, gx * 0.36, gy * 0.36))
+    yes_i, no_i = int(round(yes)), int(round(no))
+    for i in range(total):
+        cx = x0 + 14 + (i % cols) * gx
+        cy = y0 + 92 + (i // cols) * gy
+        col = (28, 140, 66) if i < yes_i else \
+            (196, 30, 42) if i < yes_i + no_i else (196, 198, 204)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col + (255,))
+    by = y0 + 92 + rows * gy + 26
+    draw.text((x0, by), f"{yes:g} YES", font=font_style(64, "condensed"),
+              fill=(28, 140, 66))
+    nw = draw.textlength(f"{yes:g} YES", font=font_style(64, "condensed"))
+    draw.text((x0 + nw + 44, by), f"{no:g} NO",
+              font=font_style(64, "condensed"), fill=(196, 30, 42))
+    draw.text((x0, by + 84), threshold_label,
+              font=font_style(36, "sans"), fill=(24, 42, 92))
+    draw.text((x0, y1 - 46), "Numbers publish se pehle verify karein.",
+              font=font_style(30, "sans", bold=False), fill=(150, 40, 40))
+
+def _map_card(draw, box):
+    x0, y0, x1, y1 = box
+    draw.text((x0, y0), "WHERE IT LANDS", font=font_style(40, "condensed"),
+              fill=(24, 42, 92))
+    # Simplified US outline (stylized, editorial infographic feel)
+    pts = [(0.04,0.34),(0.10,0.20),(0.22,0.16),(0.34,0.20),(0.44,0.14),
+           (0.56,0.18),(0.66,0.12),(0.76,0.20),(0.84,0.16),(0.92,0.26),
+           (0.96,0.36),(0.90,0.46),(0.88,0.58),(0.84,0.74),(0.86,0.88),
+           (0.80,0.90),(0.76,0.76),(0.66,0.70),(0.58,0.78),(0.50,0.72),
+           (0.44,0.82),(0.36,0.78),(0.28,0.66),(0.16,0.62),(0.08,0.50),
+           (0.03,0.44)]
+    mw, mh = x1 - x0 - 60, y1 - y0 - 190
+    poly = [(x0 + 30 + px * mw, y0 + 84 + py * mh) for px, py in pts]
+    draw.polygon(poly, fill=(226, 233, 246, 255), outline=(24, 42, 92), width=5)
+    pins = [("WASHINGTON, D.C.", 0.865, 0.40), ("NEW YORK", 0.915, 0.30),
+            ("TEXAS", 0.50, 0.70), ("CALIFORNIA", 0.10, 0.44)]
+    for label, px, py in pins:
+        cx, cy = x0 + 30 + px * mw, y0 + 84 + py * mh
+        draw.ellipse([cx - 13, cy - 13, cx + 13, cy + 13],
+                     fill=(196, 30, 42, 255), outline=(255, 255, 255), width=4)
+        fnt = font_style(27, "condensed")
+        tw = draw.textlength(label, font=fnt)
+        lx = min(max(cx - tw / 2, x0), x1 - tw)
+        draw.rectangle([lx - 8, cy + 18, lx + tw + 8, cy + 58],
+                       fill=(255, 255, 255, 230))
+        draw.text((lx, cy + 22), label, font=fnt, fill=(18, 18, 20))
+    draw.text((x0, y1 - 46), "Map sirf samjhane ke liye hai — facts verify karein.",
+              font=font_style(30, "sans", bold=False), fill=(150, 40, 40))
+
+def _clock_card(draw, box, scene):
+    x0, y0, x1, y1 = box
+    draw.text((x0, y0), "THE DEADLINE", font=font_style(40, "condensed"),
+              fill=(196, 30, 42))
+    cx, cy, r = x0 + 220, y0 + 300, 190
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 255),
+                 outline=(18, 18, 20), width=10)
+    for i in range(12):
+        a = math.radians(i * 30 - 90)
+        draw.line([(cx + (r - 34) * math.cos(a), cy + (r - 34) * math.sin(a)),
+                   (cx + (r - 12) * math.cos(a), cy + (r - 12) * math.sin(a))],
+                  fill=(18, 18, 20), width=7)
+    for ang, ln, wd, col in [(-50, 104, 13, (18, 18, 20)),
+                             (55, 150, 9, (18, 18, 20)),
+                             (160, 166, 5, (196, 30, 42))]:
+        a = math.radians(ang - 90)
+        draw.line([(cx, cy), (cx + ln * math.cos(a), cy + ln * math.sin(a))],
+                  fill=col, width=wd)
+    draw.ellipse([cx - 16, cy - 16, cx + 16, cy + 16], fill=(196, 30, 42, 255))
+    tx = x0 + 450
+    draw.text((tx, y0 + 150), str(scene.get("deadline") or "TIME IS\nRUNNING OUT"),
+              font=font_style(60, "condensed"), fill=(18, 18, 20))
+    draw.rectangle([tx, y0 + 360, tx + 300, y0 + 372], fill=(252, 238, 150, 255))
+    draw.text((tx, y0 + 392), "Date/time publish se pehle\nverified source se check karein.",
+              font=font_style(34, "sans", bold=False), fill=(150, 40, 40))
+
+def _document_card(draw, box, scene):
+    x0, y0, x1, y1 = box
+    draw.text((x0, y0), "THE DOCUMENT", font=font_style(40, "condensed"),
+              fill=(24, 42, 92))
+    dx0, dy0, dx1, dy1 = x0 + 90, y0 + 86, x0 + 560, y1 - 40
+    draw.rectangle([dx0 + 14, dy0 + 14, dx1 + 14, dy1 + 14],
+                   fill=(210, 208, 198, 255))
+    draw.rectangle([dx0, dy0, dx1, dy1], fill=(255, 255, 252, 255),
+                   outline=(120, 120, 128), width=3)
+    draw.rectangle([dx0 + 44, dy0 + 40, dx1 - 44, dy0 + 58],
+                   fill=(252, 238, 150, 255))
+    draw.text((dx0 + 52, dy0 + 34), "OFFICIAL RECORD",
+              font=font_style(34, "mono"), fill=(18, 18, 20))
+    rng = random.Random(11)
+    ly = dy0 + 116
+    while ly < dy1 - 60:
+        w = rng.randint(int((dx1 - dx0) * 0.55), dx1 - dx0 - 88)
+        draw.rectangle([dx0 + 44, ly, dx0 + 44 + w, ly + 13],
+                       fill=(178, 180, 188, 255))
+        ly += 44
+    # red stamp, rotated
+    stamp = Image.new("RGBA", (620, 170), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(stamp)
+    sd.rounded_rectangle([8, 8, 612, 162], radius=18,
+                         outline=(196, 30, 42, 240), width=10)
+    stext = str(scene.get("stamp") or "REJECTED OUTRIGHT")[:22]
+    sf = font_style(58, "condensed")
+    while sd.textlength(stext, font=sf) > 560 and sf.size > 30:
+        sf = font_style(sf.size - 6, "condensed")
+    sd.text(((620 - sd.textlength(stext, font=sf)) / 2, 48), stext,
+            font=sf, fill=(196, 30, 42, 240))
+    stamp = stamp.rotate(11, expand=True, resample=Image.BICUBIC)
+    stamp = stamp.resize((520, int(520 * stamp.height / stamp.width)),
+                         Image.LANCZOS)
+    # draw object ke peechay wali image par paste (caller refresh karega)
+    draw._image.paste(stamp, (int(x0 + 210), int(y0 + 300)), stamp)
+    draw.text((x0 + 610, y0 + 120), "Har document ka\ndaawa source se\nverify karein.",
+              font=font_style(38, "sans", bold=False), fill=(150, 40, 40))
+
+def _big_stat_card(draw, box, scene):
+    x0, y0, x1, y1 = box
+    draw.text((x0, y0), "THE SCALE OF IT", font=font_style(40, "condensed"),
+              fill=(196, 30, 42))
+    num = str(scene.get("big_number") or "—")
+    nf, nlines = _fit_font(draw, num, x1 - x0 - 40, 260, "condensed", 230,
+                           min_size=80)
+    draw.rectangle([x0, y0 + 96, x0 + draw.textlength(nlines[0], font=nf) + 30,
+                    y0 + 96 + nf.size], fill=(252, 238, 150, 255))
+    draw.text((x0 + 12, y0 + 84), nlines[0], font=nf, fill=(18, 18, 20))
+    # horizontal bar scale with marker
+    sy = y1 - 170
+    draw.rectangle([x0, sy, x1, sy + 34], fill=(226, 228, 234, 255))
+    draw.rectangle([x0, sy, x0 + (x1 - x0) * 0.78, sy + 34],
+                   fill=(24, 42, 92, 255))
+    mx = x0 + (x1 - x0) * 0.78
+    draw.polygon([(mx, sy - 26), (mx - 20, sy - 62), (mx + 20, sy - 62)],
+                 fill=(196, 30, 42, 255))
+    for frac, lab in [(0, "0"), (0.5, "HALF"), (1.0, "FULL SCALE")]:
+        lx = x0 + (x1 - x0) * frac
+        draw.line([(lx, sy + 40), (lx, sy + 62)], fill=(90, 90, 100), width=4)
+        draw.text((lx - draw.textlength(lab, font=font_style(28, "sans")) / 2,
+                   sy + 70), lab, font=font_style(28, "sans"), fill=(90, 90, 100))
+    draw.text((x0, y1 - 46), "Scale/number publish se pehle verify karein.",
+              font=font_style(30, "sans", bold=False), fill=(150, 40, 40))
+
+def _capitol_panel(w, h):
+    panel = Image.new("RGB", (w, h), (214, 226, 242))
+    pd = ImageDraw.Draw(panel, "RGBA")
+    for yy in range(h):
+        pd.line([(0, yy), (w, yy)],
+                fill=(int(186 + yy * 60 / h), int(208 + yy * 30 / h), 242))
+    cx = w // 2
+    pd.pieslice([cx - 104, int(h * .04), cx + 104, int(h * .34)],
+                start=180, end=360, fill=(248, 248, 250),
+                outline=(170, 178, 196), width=3)
+    pd.rectangle([cx - 104, int(h * .185), cx + 104, int(h * .24)],
+                 fill=(240, 240, 244))
+    pd.rectangle([cx - 14, int(h * .015), cx + 14, int(h * .07)],
+                 fill=(248, 248, 250))
+    pd.polygon([(cx, int(h * .24)), (int(w * .10), int(h * .42)),
+                (int(w * .90), int(h * .42))], fill=(246, 246, 249))
+    pd.rectangle([int(w * .08), int(h * .42), int(w * .92), int(h * .48)],
+                 fill=(232, 232, 238))
+    for i in range(7):
+        x = int(w * .13) + i * int(w * .105)
+        pd.rectangle([x, int(h * .48), x + int(w * .055), int(h * .86)],
+                     fill=(252, 252, 254), outline=(170, 178, 196))
+    pd.rectangle([int(w * .06), int(h * .86), int(w * .94), int(h * .92)],
+                 fill=(226, 226, 234))
+    pd.rectangle([0, int(h * .92), w, h], fill=(96, 128, 84))
+    return panel
+
+def _draw_politics_scene(scene, index, total, topic, channel, ref_image=None,
+                         reveal=2):
+    """US Explains style editorial slide: cream newspaper, serif headline
+    with yellow highlighter, framed photo + caption bar, circular portrait,
+    infographic card rotation, tiny typewriter source line top-right.
+    reveal: 0=headline only, 1=+photo/portrait, 2=+infographic card
+    (build-in pacing ke liye sub-frames)."""
     W, H = 1920, 1080
-    img = Image.new("RGB", (W, H), (248, 243, 228))  # cream paper
+    img = Image.new("RGB", (W, H), (250, 247, 238))
     draw = ImageDraw.Draw(img, "RGBA")
-    for y in range(120, H, 54):  # ruled lines
-        draw.line([(0, y), (W, y)], fill=(176, 190, 214, 110), width=2)
-    draw.rectangle([84, 0, 90, H], fill=(226, 120, 120, 150))  # margin line
-    navy, red, ink = (18, 38, 92), (196, 30, 42), (26, 26, 30)
-    # source line top
-    draw.text((128, 34), (scene.get("source") or "Source: [verified source]")[:86],
-              font=font_style(30, "sans", bold=False), fill=(90, 90, 100))
+    for y in range(140, H, 56):
+        draw.line([(0, y), (W, y)], fill=(196, 206, 224, 70), width=2)
+    draw.rectangle([34, 34, W - 34, H - 34], outline=(60, 60, 66), width=3)
+    navy, red, ink = (18, 38, 92), (196, 30, 42), (18, 18, 20)
+    # tiny typewriter source line, top-right
+    source = (scene.get("source") or "Source: [verified source] (date)")[:64]
+    sf = font_style(27, "mono", bold=False)
+    draw.text((W - 84 - draw.textlength(source, font=sf), 52), source,
+              font=sf, fill=(96, 96, 104))
     counter = f"{index + 1:02d} / {total:02d}"
-    draw.text((W - 70 - draw.textlength(counter, font=font_style(32, "sans")), 34),
-              counter, font=font_style(32, "sans"), fill=ink)
-    # red kicker + serif headline
-    draw.rectangle([128, 92, 128 + 560, 148], fill=red + (255,))
-    draw.text((152, 102), (scene.get("kicker") or "US POLITICS EXPLAINED")[:40],
-              font=font_style(34, "condensed"), fill=(255, 255, 255))
+    draw.text((84, 52), counter, font=font_style(30, "mono"), fill=ink)
+    # small-caps tracked kicker (red/black)
+    kicker = (scene.get("kicker") or "CAPITOL HILL - BREAKING VOTE").upper()[:44]
+    kf = font_style(36, "condensed")
+    draw.rectangle([84, 104, 84 + 14, 146], fill=red + (255,))
+    _tracked_text(draw, (118, 106), kicker, kf, red, tracking=5)
     headline = scene.get("headline") or scene.get("title") or topic
-    fnt, lines = _fit_font(draw, headline, 1640, 250, "serif", 92)
-    y = 176
-    for line in lines:
-        draw.text((128, y), line, font=fnt, fill=navy)
-        y += int(fnt.size * 1.14)
-    draw.rectangle([128, y + 10, W - 128, y + 18], fill=ink + (255,))
-    top = y + 48
-    # left: framed image / capitol columns + caption
-    frame = (128, top, 828, top + 470)
-    if ref_image:
-        panel = cover_crop(Image.open(ref_image), 700, 470)
-    else:
-        panel = Image.new("RGB", (700, 470), (214, 226, 242))
-        pd = ImageDraw.Draw(panel, "RGBA")
-        for yy in range(470):
-            pd.line([(0, yy), (700, yy)], fill=(int(190 + yy * .1), int(212 + yy * .05), 240))
-        pd.polygon([(350, 60), (120, 190), (580, 190)], fill=(245, 245, 248))  # pediment
-        pd.ellipse([322, 22, 378, 78], fill=(245, 245, 248))  # dome
-        pd.rectangle([110, 190, 590, 214], fill=(232, 232, 238))
-        for cx in range(150, 580, 62):  # columns
-            pd.rectangle([cx, 214, cx + 34, 400], fill=(250, 250, 252), outline=(170, 178, 196))
-        pd.rectangle([96, 400, 604, 434], fill=(226, 226, 234))
-        pd.rectangle([0, 434, 700, 470], fill=(96, 128, 84))
-    img.paste(panel, (frame[0], frame[1]))
-    draw = ImageDraw.Draw(img, "RGBA")
-    draw.rectangle(frame, outline=ink, width=6)
-    cap = _caption_line(scene, 92)
-    cf, clines = _fit_font(draw, cap, 680, 76, "serif", 34, min_size=26, bold=False)
-    cy = frame[3] + 16
-    for line in clines[:2]:
-        draw.text((128, cy), line, font=cf, fill=(70, 70, 80))
-        cy += 42
-    # right: data infographic card
-    card = (880, top, 1792, top + 560)
-    draw.rounded_rectangle(card, radius=22, fill=(255, 255, 255, 235), outline=navy, width=4)
-    inner = (card[0] + 44, card[1] + 36, card[2] - 44, card[3] - 30)
-    dtype = scene.get("data_type") or "big_number"
-    if dtype == "vote_bars":
-        _vote_bars(draw, inner, topic, scene)
-    elif dtype == "seat_dots":
-        _seat_dots(draw, inner, scene)
-    elif dtype == "timeline":
-        _timeline_card(draw, inner)
-    else:
-        draw.text((inner[0], inner[1]), "THE HEADLINE NUMBER",
-                  font=font_style(40, "condensed"), fill=red)
-        num = str(scene.get("big_number") or "—")
-        nf, nlines = _fit_font(draw, num, inner[2] - inner[0], 300, "condensed", 240, min_size=80)
-        draw.text((inner[0], inner[1] + 80), nlines[0] if nlines else num, font=nf, fill=navy)
-        bullets = [b for b in scene.get("bullets", []) if b][:3]
-        by = inner[3] - 150
-        for b in bullets:
-            draw.text((inner[0], by), "▸ " + str(b)[:44],
-                      font=font_style(38, "sans", bold=False), fill=ink)
-            by += 50
-    # footer strip
-    draw.rectangle([0, H - 76, W, H], fill=navy + (255,))
-    foot = f"{(channel or BRAND)[:36]}  •  Facts publish se pehle verify karein"
-    draw.text((128, H - 58), foot, font=font_style(34, "sans"), fill=(255, 255, 255))
+    y = _highlight_headline(draw, headline, 84, 168, 1752,
+                            scene.get("highlight", ""))
+    draw.rectangle([84, y + 14, W - 84, y + 17], fill=ink + (255,))
+    draw.rectangle([84, y + 24, W - 84, y + 26], fill=ink + (160,))
+    top = y + 58
+    if reveal >= 1:
+        # left: framed still-photo panel + caption bar
+        frame = (84, top, 764, min(top + 430, 900))
+        panel = cover_crop(Image.open(ref_image), frame[2] - frame[0],
+                           frame[3] - frame[1]) if ref_image else \
+            _capitol_panel(frame[2] - frame[0], frame[3] - frame[1])
+        img.paste(panel, (frame[0], frame[1]))
+        draw = ImageDraw.Draw(img, "RGBA")
+        draw.rectangle(frame, outline=ink, width=5)
+        cap_y = frame[3]
+        draw.rectangle([frame[0], cap_y, frame[2], cap_y + 54],
+                       fill=(18, 18, 20, 255))
+        cap = str(scene.get("photo_caption") or
+                  "U.S. CAPITOL / WASHINGTON, D.C.").upper()[:52]
+        _tracked_text(draw, (frame[0] + 22, cap_y + 12), cap,
+                      font_style(30, "condensed"), (255, 255, 255), tracking=3)
+        # circular portrait + name/title (frame ke right edge par overlap)
+        pcx, pcy, pr = 812, min(top + 330, 800), 104
+        if ref_image:
+            portrait = cover_crop(Image.open(ref_image), pr * 2, pr * 2)
+        else:
+            portrait = Image.new("RGB", (pr * 2, pr * 2), (226, 233, 246))
+            sprite = _load_sprite("politician_left")
+            if sprite is not None:
+                head = sprite.crop((0, 0, sprite.width,
+                                    int(sprite.height * 0.52)))
+                head = head.resize((int(head.width * pr * 2 / head.height),
+                                    pr * 2), Image.LANCZOS)
+                portrait.paste(head, ((pr * 2 - head.width) // 2, 0), head)
+        mask = Image.new("L", (pr * 2, pr * 2), 0)
+        ImageDraw.Draw(mask).ellipse([0, 0, pr * 2, pr * 2], fill=255)
+        img.paste(portrait, (pcx - pr, pcy - pr), mask)
+        draw = ImageDraw.Draw(img, "RGBA")
+        draw.ellipse([pcx - pr, pcy - pr, pcx + pr, pcy + pr],
+                     outline=ink, width=6)
+        pname = str(scene.get("portrait_name") or "KEY FIGURE").upper()[:24]
+        ptitle = str(scene.get("portrait_title") or "WASHINGTON, D.C.").upper()[:28]
+        draw.rounded_rectangle([pcx - 176, pcy + pr + 8, pcx + 176,
+                                pcy + pr + 108], radius=14,
+                               fill=(255, 255, 255, 242),
+                               outline=(60, 60, 66), width=2)
+        for j, (txt, fnt, col) in enumerate([
+                (pname, font_style(32, "condensed"), ink),
+                (ptitle, font_style(26, "sans", bold=False), (96, 96, 104))]):
+            tw = _tracked_width(draw, txt, fnt, 3)
+            _tracked_text(draw, (pcx - tw / 2, pcy + pr + 16 + j * 42), txt,
+                          fnt, col, tracking=3)
+    if reveal >= 2:
+        # right: boxed infographic card (thin border, white space)
+        card = (968, top, 1836, min(top + 560, 964))
+        draw.rectangle(card, fill=(255, 255, 255, 242), outline=(60, 60, 66),
+                       width=3)
+        inner = (card[0] + 42, card[1] + 34, card[2] - 42, card[3] - 26)
+        dtype = scene.get("data_type") or "big_number"
+        yes, no = _vote_pair(topic, scene)
+        if dtype == "house_dots":
+            _dot_grid(draw, inner, 435, min(yes, 435), min(no, 435), 29,
+                      "HOUSE — 435 SEATS", "2/3 NEEDED TO OVERRIDE: 290")
+        elif dtype in ("senate_dots", "seat_dots"):
+            _dot_grid(draw, inner, 100, min(yes, 100), min(no, 100), 20,
+                      "SENATE — 100 SEATS", "2/3 NEEDED: 67")
+        elif dtype == "vote_bars":
+            _vote_bars(draw, inner, topic, scene)
+        elif dtype == "map":
+            _map_card(draw, inner)
+        elif dtype == "clock":
+            _clock_card(draw, inner, scene)
+        elif dtype == "document":
+            _document_card(draw, inner, scene)
+            draw = ImageDraw.Draw(img, "RGBA")
+        elif dtype == "timeline":
+            _timeline_card(draw, inner)
+        elif dtype == "big_stat":
+            _big_stat_card(draw, inner, scene)
+        else:
+            draw.text((inner[0], inner[1]), "THE HEADLINE NUMBER",
+                      font=font_style(40, "condensed"), fill=red)
+            num = str(scene.get("big_number") or "—")
+            nf, nlines = _fit_font(draw, num, inner[2] - inner[0], 280,
+                                   "condensed", 240, min_size=80)
+            draw.rectangle([inner[0], inner[1] + 92,
+                            inner[0] + draw.textlength(nlines[0], font=nf) + 28,
+                            inner[1] + 92 + nf.size],
+                           fill=(252, 238, 150, 255))
+            draw.text((inner[0] + 12, inner[1] + 80), nlines[0], font=nf,
+                      fill=ink)
+            by = max(inner[1] + 392, inner[3] - 150)
+            for b in [b for b in scene.get("bullets", []) if b][:3]:
+                draw.text((inner[0], by), "▸ " + str(b)[:44],
+                          font=font_style(38, "sans", bold=False), fill=ink)
+                by += 50
+    # footer: thin rule, channel left, fact-check right (koi navy strip nahi)
+    draw.rectangle([84, H - 88, W - 84, H - 86], fill=ink + (160,))
+    draw.text((84, H - 72), (channel or BRAND)[:40].upper(),
+              font=font_style(30, "condensed"), fill=ink)
+    foot = "Facts publish se pehle verify karein"
+    draw.text((W - 84 - draw.textlength(foot, font=font_style(30, "sans",
+              bold=False)), H - 72), foot,
+              font=font_style(30, "sans", bold=False), fill=(150, 40, 40))
     _progress(draw, W, H, index, total, red)
     return img
-
 
 
 # ------------------------------------------------- thumbnail engine v2.1
@@ -1662,28 +2069,28 @@ def _preset_thumbnails(topic, channel, ref_image, out_dir, preset,
                 if ref_image:
                     _ref_panel(img, ref_image, (756, 150, 1244, 700))
                     draw = ImageDraw.Draw(img, "RGBA")
-                    _robed_figure(draw, 880, 720, h=470, pose="open")
+                    if not _paste_sprite(img, "robed", 920, 720, 540, _TS): _robed_figure(draw, 880, 720, h=470, pose="open")
                 else:
-                    _robed_figure(draw, 1004, 720, h=592, pose="open")
-                    _worried_man(draw, 226, 720, h=368, pose="shrug")
+                    if not _paste_sprite(img, "robed", 1004, 720, 640, _TS): _robed_figure(draw, 1004, 720, h=592, pose="open")
+                    if not _paste_sprite(img, "worried", 225, 720, 360, _TS): _worried_man(draw, 226, 720, h=368, pose="shrug")
                 _thumb_text(draw, hook["main"], 44, 26, 790, 350, start=186)
             elif i == 1:
                 if ref_image:
                     _ref_panel(img, ref_image, (36, 150, 524, 700))
                     draw = ImageDraw.Draw(img, "RGBA")
-                    _robed_figure(draw, 400, 720, h=470, pose="pray")
+                    if not _paste_sprite(img, "robed", 380, 720, 540, _TS): _robed_figure(draw, 400, 720, h=470, pose="pray")
                 else:
-                    _robed_figure(draw, 282, 720, h=592, pose="pray")
+                    if not _paste_sprite(img, "robed", 300, 720, 640, _TS): _robed_figure(draw, 282, 720, h=592, pose="pray")
                 _thumb_text(draw, hook["main"], 520, 26, 720, 350, start=186)
                 _big_arrow(draw, 560, 470, 430, 400)
             else:
                 # split before/after: pareshan aadmi | roshni wala robed figure
                 _rect(draw, [0, 0, 640, 720], fill=(70, 62, 84, 120))
-                _worried_man(draw, 300, 720, h=440, pose="hands_head")
+                if not _paste_sprite(img, "worried", 310, 720, 500, _TS): _worried_man(draw, 300, 720, h=440, pose="hands_head")
                 if ref_image:
                     _ref_panel(img, ref_image, (820, 210, 1244, 700))
                     draw = ImageDraw.Draw(img, "RGBA")
-                _robed_figure(draw, 1004, 720, h=530, pose="point_up")
+                if not _paste_sprite(img, "robed", 1004, 720, 600, _TS): _robed_figure(draw, 1004, 720, h=530, pose="point_up")
                 _thumb_text(draw, hook["main"], 40, 24, 1200, 250, align="center")
         elif preset == "warning":
             img = _thumb_bg_room(i)
@@ -1692,17 +2099,17 @@ def _preset_thumbnails(topic, channel, ref_image, out_dir, preset,
                 if ref_image:
                     _ref_panel(img, ref_image, (852, 120, 1244, 560))
                     draw = ImageDraw.Draw(img, "RGBA")
-                _robed_figure(draw, 1052, 720, h=600, robe=(178, 34, 44),
+                if not _paste_sprite(img, "red_robed", 1052, 720, 640, _TS): _robed_figure(draw, 1052, 720, h=600, robe=(178, 34, 44),
                               sash=(250, 244, 230), pose="point_up", mood="stern")
-                _worried_man(draw, 668, 720, h=384, pose="shrug")
+                if not _paste_sprite(img, "worried", 660, 720, 440, _TS): _worried_man(draw, 668, 720, h=384, pose="shrug")
                 _stick_mascot(draw, 150, 712, h=200)
                 y = _thumb_text(draw, hook["main"], 44, 30, 800, 300)
                 _red_box(draw, hook["accent"], 44, y + 18, max_w=700)
                 _big_arrow(draw, 430, 520, 560, 470)
             elif i == 1:
-                _robed_figure(draw, 1086, 720, h=640, robe=(178, 34, 44),
+                if not _paste_sprite(img, "red_robed", 1086, 720, 660, _TS): _robed_figure(draw, 1086, 720, h=640, robe=(178, 34, 44),
                               sash=(250, 244, 230), pose="point_up", mood="stern")
-                _worried_man(draw, 728, 720, h=420, pose="hands_head")
+                if not _paste_sprite(img, "worried", 720, 720, 470, _TS): _worried_man(draw, 728, 720, h=420, pose="hands_head")
                 _stick_mascot(draw, 130, 712, h=190)
                 y = _thumb_text(draw, hook["main"], 44, 30, 820, 300,
                                 keyword="NEVER")
@@ -1712,8 +2119,8 @@ def _preset_thumbnails(topic, channel, ref_image, out_dir, preset,
                 if ref_image:
                     _ref_panel(img, ref_image, (36, 250, 428, 700))
                     draw = ImageDraw.Draw(img, "RGBA")
-                _worried_man(draw, 330, 720, h=460, pose="shrug")
-                _robed_figure(draw, 1020, 720, h=600, robe=(178, 34, 44),
+                if not _paste_sprite(img, "worried", 265, 720, 460, _TS): _worried_man(draw, 330, 720, h=460, pose="shrug")
+                if not _paste_sprite(img, "red_robed", 1020, 720, 640, _TS): _robed_figure(draw, 1020, 720, h=600, robe=(178, 34, 44),
                               sash=(250, 244, 230), pose="open", mood="stern")
                 _stick_mascot(draw, 640, 712, h=210)
                 y = _thumb_text(draw, hook["main"], 44, 24, 1192, 250,
@@ -1757,13 +2164,26 @@ def _preset_thumbnails(topic, channel, ref_image, out_dir, preset,
                 _ref_panel(img, ref_image, (486, 300, 794, 640))
                 draw = ImageDraw.Draw(img, "RGBA")
             # do suited figures aamne saamne
-            _suited_figure(draw, 252, 720, h=478, facing=1,
-                           suit=(30, 42, 84), tie=(196, 30, 42),
-                           hair=(226, 196, 120), prop="point", mood="stern")
-            _suited_figure(draw, 1028, 720, h=478, facing=-1,
-                           suit=(52, 54, 64), tie=(36, 84, 180),
-                           hair=(150, 150, 156), skin=_SKIN_D,
-                           prop=["folder", "gavel", "folder"][i], mood="shout")
+            if not _paste_sprite(img, "politician_left", 240, 720, 500, _TS):
+                _suited_figure(draw, 252, 720, h=478, facing=1,
+                               suit=(30, 42, 84), tie=(196, 30, 42),
+                               hair=(226, 196, 120), prop="point", mood="stern")
+            if not _paste_sprite(img, "politician_right", 1040, 720, 500, _TS):
+                _suited_figure(draw, 1028, 720, h=478, facing=-1,
+                               suit=(52, 54, 64), tie=(36, 84, 180),
+                               hair=(150, 150, 156), skin=_SKIN_D,
+                               prop=["folder", "gavel", "folder"][i], mood="shout")
+            draw = ImageDraw.Draw(img, "RGBA")
+            # props: FILES folder (right) + gavel (left)
+            _poly(draw, [(1010, 612), (1062, 592), (1186, 612), (1186, 706),
+                         (1010, 706)], fill=(222, 188, 128), outline=_OUT, width=4)
+            _ff = _tfont(34)
+            draw.text(((1098 - draw.textlength("FILES", font=_ff) / _TS / 2) * _TS,
+                       640 * _TS), "FILES", font=_ff, fill=(120, 84, 40))
+            _line(draw, [(300, 640), (392, 712)], fill=(122, 78, 44), width=20)
+            _rrect(draw, [232, 596, 356, 652], radius=14,
+                   fill=(150, 98, 56), outline=_OUT, width=4)
+            _rect(draw, [282, 596, 308, 652], fill=(196, 150, 92))
             if i == 0:
                 # torn document beech mein + laal X
                 _poly(draw, [(560, 470), (720, 446), (736, 560), (700, 636),
@@ -1949,9 +2369,12 @@ def write_srt(scenes, durations, dest):
 
 # ------------------------------------------------------------------- render
 def render_video(scene_images, audio_paths, durations, work_dir, out_path,
-                 burn_captions, srt_path, use_nvenc, log, caption_style=None):
+                 burn_captions, srt_path, use_nvenc, log, caption_style=None,
+                 audio_offsets=None):
     clips = []
+    offsets = audio_offsets or [0.0] * len(scene_images)
     for i, (img, audio, dur) in enumerate(zip(scene_images, audio_paths, durations)):
+        offset = offsets[i] if i < len(offsets) else 0.0
         clip = work_dir / f"clip-{i:03d}.mp4"
         frames = max(30, int(dur * 30))
         zoom = 0.00045 if i % 2 == 0 else 0.0003
@@ -1964,7 +2387,8 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
         )
         encoder = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"] if use_nvenc \
             else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
-        cmd = [FFMPEG, "-y", "-v", "error", "-i", str(img), "-i", str(audio),
+        cmd = [FFMPEG, "-y", "-v", "error", "-i", str(img),
+               "-ss", f"{offset:.2f}", "-i", str(audio),
                "-vf", vf, *encoder, "-c:a", "aac", "-b:a", "160k",
                "-t", f"{dur:.2f}", "-r", "30", str(clip)]
         try:
@@ -1974,8 +2398,9 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
                 raise
             log("NVENC fail hua, CPU (libx264) par switch kar raha hoon…")
             use_nvenc = False
-            cmd = [FFMPEG, "-y", "-v", "error", "-i", str(img), "-i", str(audio),
-                   "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            cmd = [FFMPEG, "-y", "-v", "error", "-i", str(img),
+                       "-ss", f"{offset:.2f}", "-i", str(audio),
+                       "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
                    "-c:a", "aac", "-b:a", "160k", "-t", f"{dur:.2f}", "-r", "30", str(clip)]
             run(cmd)
         clips.append(clip)
@@ -2083,9 +2508,17 @@ def generate(config, log=print):
             not (Path(FFPROBE).exists() or shutil.which("ffprobe")):
         raise RuntimeError("FFmpeg nahi mila. README mein diye gaye link se FFmpeg "
                            "install karein aur dobara try karein.")
-    topic = (config.get("topic") or "").strip()
+    topic = (config.get("topic") or config.get("title") or "").strip()
     if not topic:
-        raise ValueError("Topic khaali hai. Pehle video ka topic/title likhein.")
+        script_text = (config.get("script") or "").strip()
+        if script_text:
+            first = re.split(r"(?<=[.!?\n])\s", script_text)[0].strip()
+            topic = first[:80] or "Untitled Video"
+        elif config.get("voiceover_file"):
+            topic = Path(config["voiceover_file"]).stem.replace("-", " ")\
+                .replace("_", " ").title() or "Untitled Video"
+        else:
+            raise ValueError("Script ya voiceover dein, ya video ka title likhein.")
     if len(topic) > 200:
         raise ValueError("Topic bohat lamba hai (max 200 characters).")
     niche = (config.get("niche") or "").strip()
@@ -2136,8 +2569,12 @@ def generate(config, log=print):
         for s in scenes:  # keep demo short (~35-45s total)
             s["narration"] = " ".join(s["narration"].split()[:18])
         log(f"Demo mode: 5 short scenes ({PRESETS[preset]['label']} preset).")
+    elif config.get("voiceover_file") and not user_script:
+        scenes = builtin_scenes(topic, niche, language, minutes, preset)
+        log("Script nahi mili — title se scene structure bana liya hai, "
+            "voiceover aap ki audio chalegi.")
     elif user_script:
-        scenes = enrich_scenes(scenes_from_user_script(user_script, topic), preset, topic)
+        scenes = enrich_scenes(scenes_from_user_script(user_script, topic, preset), preset, topic)
         log(f"Aap ki apni script use ho rahi hai — {len(scenes)} scenes.")
     else:
         scenes = llm_scenes(topic, niche, language, minutes, log, preset)
@@ -2161,22 +2598,60 @@ def generate(config, log=print):
     if not ref_images:
         ref_images = fetch_pexels_images(topic, min(8, len(scenes)), work_dir, log)
 
-    # 3) Voiceover
-    log("Voiceover ban raha hai…")
-    audio_paths, durations, used_tts = make_voice(
-        [s["narration"] for s in scenes], language, gender, work_dir, log)
+    # 3) Voiceover: team ki apni audio ho to wohi, warna TTS
+    voiceover_file = config.get("voiceover_file")
+    scene_offsets = [0.0] * len(scenes)
+    if voiceover_file and Path(voiceover_file).exists() and not demo:
+        log("Aap ki voiceover audio use ho rahi hai…")
+        normalized = work_dir / "voiceover-normalized.wav"
+        try:
+            run([FFMPEG, "-y", "-v", "error", "-i", str(voiceover_file),
+                 "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "44100",
+                 "-ac", "2", str(normalized)])
+            audio_file = normalized
+        except Exception as exc:
+            log(f"Loudness normalize nahi hua ({exc}); asal audio use hogi.")
+            audio_file = Path(voiceover_file)
+        total_audio = probe_duration(audio_file)
+        if total_audio <= 0:
+            raise ValueError("Voiceover audio parhi nahi ja saki. "
+                             "mp3/wav/m4a file dobara select karein.")
+        # scene timings: audio duration script ke alfaaz ke tanasub se
+        weights = [max(1, len(s["narration"].split())) for s in scenes]
+        durations, clock = [], 0.0
+        for w in weights:
+            dur = total_audio * w / sum(weights)
+            durations.append(dur); scene_offsets[len(durations) - 1] = clock
+            clock += dur
+        audio_paths = [audio_file] * len(scenes)
+        used_tts = False
+        log(f"Voiceover duration {total_audio / 60:.1f} minute — "
+            f"{len(scenes)} scenes usi hisaab se set ho gaye.")
+    else:
+        log("Voiceover ban raha hai…")
+        audio_paths, durations, used_tts = make_voice(
+            [s["narration"] for s in scenes], language, gender, work_dir, log)
     total = sum(durations)
-    log(f"Voiceover {'tayyar' if used_tts else 'silent fallback'} — "
-        f"total duration {total / 60:.1f} minutes.")
+    vo_label = "uploaded" if (voiceover_file and not demo) else \
+        ("tayyar" if used_tts else "silent fallback")
+    log(f"Voiceover {vo_label} — total duration {total / 60:.1f} minutes.")
 
-    # 4) Scene cards
-    scene_images = []
+    # 4) Scene cards. Politics: har scene 3 reveal sub-frames mein
+    # (headline -> photo -> infographic), reference wali build-in pacing.
+    scene_images, render_audio, render_durations, render_offsets = [], [], [], []
     for i, scene in enumerate(scenes):
         ref = ref_images[i % len(ref_images)] if ref_images else None
-        img = draw_scene_card(scene, i, len(scenes), topic, channel, color, ref, preset)
-        path = work_dir / f"scene-{i:03d}.jpg"
-        img.save(path, quality=88)
-        scene_images.append(path)
+        stages = [0, 1, 2] if preset == "politics" else [2]
+        for stage in stages:
+            img = draw_scene_card(scene, i, len(scenes), topic, channel,
+                                  color, ref, preset, reveal=stage)
+            path = work_dir / f"scene-{i:03d}-{stage}.jpg"
+            img.save(path, quality=88)
+            scene_images.append(path)
+            render_audio.append(audio_paths[i])
+            render_durations.append(durations[i] / len(stages))
+            render_offsets.append(scene_offsets[i] +
+                                  durations[i] * stage / len(stages))
     log(f"{len(scene_images)} scene cards (motion graphics / infographics) tayyar.")
 
     # 5) Captions + thumbnails
@@ -2198,10 +2673,14 @@ def generate(config, log=print):
     # 6) Render
     log("HD video render ho rahi hai (1920x1080)… lambi video mein waqt lagega.")
     video_path = out_dir / "video.mp4"
-    render_video(scene_images, audio_paths, durations, work_dir, video_path,
-                 bool(config.get("burn_captions", True)), work_dir / "captions.srt",
+    # Politics preset mein burned captions default OFF (reference style:
+    # sirf headlines/labels); SRT phir bhi banti hai. Toggle se on ho sakta hai.
+    burn = config.get("burn_captions", preset != "politics")
+    render_video(scene_images, render_audio, render_durations, work_dir,
+                 video_path, bool(burn), work_dir / "captions.srt",
                  bool(config.get("use_nvenc")), log,
-                 caption_style=CAPTION_STYLES[preset])
+                 caption_style=CAPTION_STYLES[preset],
+                 audio_offsets=render_offsets)
 
     result = {
         "out_dir": str(out_dir),
@@ -2211,14 +2690,15 @@ def generate(config, log=print):
         "script": str(out_dir / "script.txt"),
         "duration_seconds": round(probe_duration(video_path), 1),
         "scenes": len(scenes),
-        "voiceover": "edge-tts" if used_tts else "silent-fallback",
+        "voiceover": "uploaded" if (voiceover_file and not demo) else
+                     ("edge-tts" if used_tts else "silent-fallback"),
         "preset": preset,
         "extras": extras,
     }
     (out_dir / "project.json").write_text(json.dumps({
         "brand": BRAND, "topic": topic, "niche": niche, "channel": channel,
         "language": language, "voice": gender, "target_minutes": minutes, "preset": preset,
-        "burn_captions": bool(config.get("burn_captions", True)),
+        "burn_captions": bool(config.get("burn_captions", preset != "politics")),
         "use_nvenc": bool(config.get("use_nvenc")),
         "reference_images": len(ref_images), "result": result,
         "created": time.strftime("%Y-%m-%d %H:%M:%S"),

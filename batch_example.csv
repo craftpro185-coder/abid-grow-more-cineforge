@@ -1,6 +1,4 @@
-topic,preset,language,voice,length,channel,niche,color,thumb_text
-How to Walk with God Every Day,bible,en,male,10,Bible Channel,faith,#b45309,WALK WITH GOD DAILY
-7 DANGEROUS Things Christians Do at Funerals,warning,en,male,12,Faith Warning,faith,#b91c1c,NEVER DO THIS!
-98-1 Senate Vote Shocks Washington,politics,en,male,20,US Channel,politics,#1d4ed8,SENATE SHOCKER!
-10 Unsolved Mysteries of the Deep Ocean,general,en,male,10,Ocean Facts EN,documentary,#0ea5e9,
-10 misterios del océano profundo,general,es,female,8,Ocean Facts ES,documentary,#f59e0b,
+script_file,voiceover_file,preset,title,channel,thumb_text
+scripts/bible-1.txt,voiceovers/bible-1.mp3,bible,How to Walk with God Every Day,Bible Channel,WALK WITH GOD DAILY
+scripts/warning-1.txt,voiceovers/warning-1.mp3,warning,7 DANGEROUS Things Christians Do at Funerals,Faith Warning,NEVER DO THIS!
+scripts/politics-1.txt,voiceovers/politics-1.mp3,politics,98-1 Senate Vote Shocks Washington,US Channel,SENATE SHOCKER!

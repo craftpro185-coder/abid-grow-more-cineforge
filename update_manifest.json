@@ -1,18 +1,18 @@
 {
   "app": "Abid Grow More CineForge",
-  "version": "2.1.0",
-  "notes": "v2.1.0: Thumbnail overhaul — reference channels wala formula: sirf 3-5 bare alfaaz, bare illustrated characters (robed figure, pareshan aadmi, stick mascot, suited figures + Capitol), har preset ka apna background aur accent rang, UI mein Thumbnail text (3-5 words) box auto-suggestion ke saath. Aap ki videos, API keys aur avatar mehfooz rahenge.",
+  "version": "2.2.0",
+  "notes": "v2.2.0: 3-step workflow — sirf script + voiceover + style, pictures deni nahi, baaki sab auto. AI illustrated characters thumbnails aur scenes mein. Politics newspaper editorial style (highlighter headline, seat charts, map, clock, document stamp, source line, reveal pacing, captions default off). Batch CSV: script_file,voiceover_file,preset,title. Aap ki videos, API keys aur avatar mehfooz rahenge.",
   "include_avatar": false,
   "files": [
     {
       "path": "app.py",
-      "sha256": "c4dc5e4006c4cf16c7f54ce175e67fc33b96fe05c25f68834f259e4d8c54b819",
-      "size": 34276
+      "sha256": "3d771ab8770b74c2508208f0cf3a578241c3a14eeaef5bc156915590435015b8",
+      "size": 40398
     },
     {
       "path": "cineforge.py",
-      "sha256": "bcaa1051bc6e2c73ad1fd843e2518edd8f628116e3cd64c3e6dc688f2b8c577b",
-      "size": 120106
+      "sha256": "7748b563d53dcb4a88940f3ee8f00424a48d753f70f862ddb4b6ab0b606572b3",
+      "size": 145941
     },
     {
       "path": "updater.py",
@@ -26,12 +26,12 @@
     },
     {
       "path": "README.md",
-      "sha256": "fbc568ffa092897a6665ef02ae9230d354a07d6d3367c71c01384b5ccdc98f88",
-      "size": 18862
+      "sha256": "2c70f6c1b5296fcbf57bf0e54d535df7baa3def08344fa6631a5a963f4e45afa",
+      "size": 20383
     },
     {
       "path": "VERSION",
-      "sha256": "c89b87c262e9d5ffd20e73aac74a1772adcc9f5a21682cc33adcf5086e5fef5c",
+      "sha256": "c4a2383a03bdb6739d16a0e24058e4b9c7da4e63d203e0be2f448868cc03c530",
       "size": 6
     },
     {
@@ -61,8 +61,8 @@
     },
     {
       "path": "batch_example.csv",
-      "sha256": "24ab3ab98e73fdd0d31370fbc4364f539e711c05947fbf2c0bd7402f3723daa3",
-      "size": 553
+      "sha256": "b681744be205c62e4531ad042725bb677d64806a1f68bca9f5a3d68e3119810b",
+      "size": 422
     },
     {
       "path": ".gitignore",
@@ -73,6 +73,31 @@
       "path": "assets/avatar.png.b64",
       "sha256": "1d3c979b18019d05011112565a583af918217bc416711ee605b5188d73b49403",
       "size": 343550
+    },
+    {
+      "path": "assets/characters/robed.png.b64",
+      "sha256": "f7dd4d9c6f2f39d3a2cbf2b20627eab47c34b7708b29b1ddbb62a2d9c6ec73d2",
+      "size": 858814
+    },
+    {
+      "path": "assets/characters/worried.png.b64",
+      "sha256": "e0e1bd68b32a205ca492371f8aec637e375cbbbfecf16f58956c2a3bd2135e61",
+      "size": 1040712
+    },
+    {
+      "path": "assets/characters/red_robed.png.b64",
+      "sha256": "845acd8d6571db48ddc461f02cd05ebe471e992097921121011234782f982291",
+      "size": 1047679
+    },
+    {
+      "path": "assets/characters/politician_left.png.b64",
+      "sha256": "714ebb8495d214040e4558a871012e12f5ae73b92f6e6ad4785a2a960932c333",
+      "size": 523710
+    },
+    {
+      "path": "assets/characters/politician_right.png.b64",
+      "sha256": "152d4947320430d03c9f8c3c9c56c5c57d68d379c36c13d1488acbe705874b71",
+      "size": 528642
     }
   ]
 }

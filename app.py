@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Abid Grow More CineForge — HD Video Maker (v2.0.1)
+Abid Grow More CineForge — HD Video Maker (v2.2.0)
 Local web UI. Run:  python app.py            -> http://127.0.0.1:8765
 Demo render:        python app.py --demo     -> short test video, no UI
 """
@@ -52,6 +52,29 @@ def ensure_avatar(base_dir=None):
 ensure_avatar()
 
 
+def ensure_character_assets(base_dir=None):
+    """Character sprites: assets/characters/*.png.b64 se PNG banao agar
+    missing hon (fresh GitHub clone). Mojooda PNG kabhi overwrite nahi."""
+    base = Path(base_dir or BASE_DIR)
+    folder = base / "assets" / "characters"
+    if not folder.is_dir():
+        return
+    for encoded in sorted(folder.glob("*.png.b64")):
+        png = folder / encoded.name[:-4]
+        if png.is_file() and png.stat().st_size > 0:
+            continue
+        try:
+            png.write_bytes(base64.b64decode(
+                "".join(encoded.read_text(encoding="ascii").split())))
+            print(f"[characters] {png.name} b64 se bana liya gaya.", flush=True)
+        except Exception as exc:
+            print(f"[characters] {png.name} decode nahi ho saka: {exc}",
+                  flush=True)
+
+
+ensure_character_assets()
+
+
 def start_job(kind, payload):
     job_id = uuid.uuid4().hex[:10]
     JOBS[job_id] = {"status": "running", "log": [], "result": None, "error": None}
@@ -66,18 +89,40 @@ def start_job(kind, payload):
                 rows = list(csv.DictReader(io.StringIO(payload["csv"])))
                 results = []
                 for i, row in enumerate(rows, 1):
-                    log(f"--- Batch {i}/{len(rows)}: {row.get('topic', '')} ---")
+                    title = (row.get("title") or row.get("topic") or "").strip()
+                    log(f"--- Batch {i}/{len(rows)}: {title} ---")
+                    script_text = (row.get("script") or "").strip()
+                    script_file = (row.get("script_file") or "").strip()
+                    if script_file and not script_text:
+                        sp = Path(script_file)
+                        if not sp.is_absolute():
+                            sp = BASE_DIR / script_file
+                        if not sp.is_file():
+                            sp = BASE_DIR / "uploads" / script_file
+                        script_text = sp.read_text(encoding="utf-8",
+                                                   errors="ignore")
+                    voiceover = (row.get("voiceover_file") or "").strip()
+                    if voiceover:
+                        vp = Path(voiceover)
+                        if not vp.is_absolute():
+                            vp = BASE_DIR / voiceover
+                        if not vp.is_file():
+                            vp = BASE_DIR / "uploads" / voiceover
+                        voiceover = str(vp)
+                    preset_row = (row.get("preset") or "general").strip().lower()
                     cfg = {
-                        "topic": (row.get("topic") or "Untitled").strip(),
+                        "topic": title,
+                        "script": script_text,
+                        "voiceover_file": voiceover or None,
                         "niche": (row.get("niche") or "").strip(),
                         "language": (row.get("language") or "en").strip().lower(),
                         "voice": (row.get("voice") or "male").strip().lower(),
                         "minutes": float(row.get("length") or row.get("minutes") or 10),
                         "channel": (row.get("channel") or "My Channel").strip(),
-                        "preset": (row.get("preset") or "general").strip().lower(),
+                        "preset": preset_row,
                         "color": (row.get("color") or "#7c3aed").strip(),
                         "thumb_text": (row.get("thumb_text") or "").strip(),
-                        "burn_captions": True,
+                        "burn_captions": preset_row != "politics",
                         "use_nvenc": bool(payload.get("use_nvenc")),
                     }
                     results.append(cineforge.generate(cfg, log))
@@ -95,6 +140,18 @@ def start_job(kind, payload):
                         dest.write_bytes(base64.b64decode(item["data"]))
                         ref_paths.append(str(dest))
                 payload["ref_images"] = ref_paths
+                vo = payload.pop("voiceover_b64", None)
+                if vo and vo.get("data"):
+                    name = Path(vo.get("name", "voiceover.mp3")).name
+                    ext = Path(name).suffix.lower()
+                    if ext not in (".mp3", ".wav", ".m4a", ".ogg", ".aac"):
+                        raise ValueError("Voiceover sirf mp3, wav, m4a ya ogg "
+                                         "ho sakti hai.")
+                    up_dir = BASE_DIR / "uploads" / job_id
+                    up_dir.mkdir(parents=True, exist_ok=True)
+                    dest = up_dir / f"voiceover{ext}"
+                    dest.write_bytes(base64.b64decode(vo["data"]))
+                    payload["voiceover_file"] = str(dest)
                 JOBS[job_id]["result"] = cineforge.generate(payload, log)
             JOBS[job_id]["status"] = "done"
         except Exception as exc:
@@ -181,37 +238,55 @@ small{color:var(--mut)}
 </div>
 </header>
 <p class="sub">HD Video Maker <b id="ver">v__VERSION__</b> — script, voiceover, motion graphics, infographics, captions aur thumbnail, sab ek jagah. Free resources only, aap ke apne laptop par.</p>
-<div class="steps"><span>1️⃣ Topic dein</span><span>→</span><span>2️⃣ Script + Voiceover</span><span>→</span><span>3️⃣ Scenes + Captions</span><span>→</span><span>4️⃣ HD Video + Thumbnail</span></div>
+<div class="steps"><span>1️⃣ Script dein</span><span>→</span><span>2️⃣ Voiceover dein</span><span>→</span><span>3️⃣ Editing style chunein</span><span>→</span><span>▶ Generate — baaki sab auto</span></div>
 <div class="chips"><span>🇬🇧 English</span><span>🇪🇸 Spanish</span><span>🇩🇪 German</span><span>🎙️ Male/Female voice</span><span>📺 1920×1080 HD</span><span>📦 Batch queue</span><span>🆓 Free only</span></div>
 
-<div class="card"><h3 style="margin-top:0">🎨 Channel Style Preset chunein</h3>
+<div class="card">
+<h3 style="margin-top:0">1️⃣ Script dein</h3>
+<p><small>Pictures team ne <b>nahi</b> deni — visuals, characters, charts, captions aur thumbnail tool khud banayega. Aap bas script, voiceover aur style dein.</small></p>
+<div class="grid">
+<div class="full"><label>Video title (khaali chhorein to script se khud ban jayega)</label><input id="topic" placeholder="e.g. 98-1 Senate Vote Shocks Washington" oninput="thumbSuggest()"></div>
+<div class="full"><label>Script paste karein — ya .txt file select karein</label><textarea id="script" style="min-height:170px" placeholder="Yahan poori script paste karein…"></textarea>
+<input type="file" id="scriptfile" accept=".txt,text/plain" onchange="scriptFileChosen(this)" style="margin-top:8px"></div>
+</div></div>
+
+<div class="card">
+<h3 style="margin-top:0">2️⃣ Voiceover dein</h3>
+<div id="vodrop" style="border:2px dashed var(--line);border-radius:14px;padding:20px;text-align:center">
+<p style="margin:4px 0"><b>Voiceover audio yahan drag-drop karein</b> ya file select karein (mp3 / wav / m4a)</p>
+<input type="file" id="voiceover" accept="audio/*,.mp3,.wav,.m4a,.ogg" onchange="voiceChosen(this)">
+<p><small id="voname">Audio na dein to tool khud voiceover bana dega (neeche language/voice chunein).</small></p>
+<audio id="vopreview" controls style="display:none;width:100%;margin-top:8px"></audio>
+</div>
+<div class="grid" style="margin-top:12px">
+<div><label>Language (auto voiceover ke liye)</label><select id="language"><option value="en">English</option><option value="es">Spanish (Español)</option><option value="de">German (Deutsch)</option></select></div>
+<div><label>Auto voice</label><select id="voice"><option value="male">Male</option><option value="female">Female</option></select></div>
+</div></div>
+
+<div class="card"><h3 style="margin-top:0">3️⃣ Editing style chunein</h3>
 <div class="presets">
-<label class="preset"><input type="radio" name="preset" value="bible" checked onchange="presetChanged()"><b>📖 Bible / Faith</b><small>Parchment background, bara handwritten text, scripture reference, chapters file. Faith/teaching channels ke liye.</small></label>
-<label class="preset"><input type="radio" name="preset" value="warning" onchange="presetChanged()"><b>⚠️ Warning Listicle</b><small>Beige sketch/stick-figure, "NEVER" thumbnail, watermark, numbered warnings. Warning/motivation channels ke liye.</small></label>
-<label class="preset"><input type="radio" name="preset" value="politics" onchange="presetChanged()"><b>🗞️ US Politics</b><small>Newspaper slides, vote charts, seat dots, timeline, sources file. Numbers wali politics videos ke liye.</small></label>
-<label class="preset"><input type="radio" name="preset" value="general" onchange="presetChanged()"><b>🎬 General</b><small>Purana v1 style — dark motion graphics, har niche ke liye.</small></label>
+<label class="preset"><input type="radio" name="preset" value="bible" checked onchange="presetChanged()"><b>📖 Bible / Faith</b><small>Parchment background, illustrated characters, bara handwritten text, scripture reference, chapters file.</small></label>
+<label class="preset"><input type="radio" name="preset" value="warning" onchange="presetChanged()"><b>⚠️ Warning Listicle</b><small>Beige style, laal robe wala character, "NEVER" thumbnail, watermark, numbered warnings.</small></label>
+<label class="preset"><input type="radio" name="preset" value="politics" onchange="presetChanged()"><b>🗞️ US Politics</b><small>Newspaper slides, highlighter headline, seat charts, map, document stamp, sources file.</small></label>
+<label class="preset"><input type="radio" name="preset" value="general" onchange="presetChanged()"><b>🎬 General</b><small>Dark motion graphics, har niche ke liye.</small></label>
 </div>
 <div class="warnbox" id="factwarn">⚠️ <b>FACT-CHECK LAZMI HAI:</b> Politics preset mein tool script aur charts bana dega, lekin har number, date aur khabar publish karne se pehle apne verified source se check karein. Ghalat khabar channel ko nuqsan de sakti hai. Output mein <b>sources.txt</b> checklist milegi.</div>
-</div>
-
-<div class="card"><div class="grid">
-<div class="full"><label>Video topic / title *</label><input id="topic" placeholder="e.g. 7 Dangerous Things Christians Do at Funerals" oninput="thumbSuggest()"></div>
+<p style="margin-top:16px"><button id="go" onclick="generate()" style="font-size:19px;padding:14px 34px">▶ Video Banao</button>
+<button class="alt" onclick="demo()">Demo (1 minute test)</button></p>
+<small>Bas yehi 3 steps hain. Lambi video render honay mein waqt lagega — pehle Demo se test kar lein.</small>
+<details style="margin-top:16px"><summary style="cursor:pointer;font-weight:700">⚙️ Advanced options (optional — zaroorat nahi)</summary>
+<div class="grid" style="margin-top:12px">
 <div class="full"><label>Thumbnail text (3–5 words) — khaali chhorein to tool khud bana dega</label><input id="thumb_text" maxlength="60" placeholder="e.g. NEVER DO THIS!"><small id="thumbsug" style="display:block;margin-top:6px"></small></div>
 <div><label>Niche</label><input id="niche" placeholder="e.g. documentary, history, tech, health"></div>
-<div><label>Channel name (preset / output folder)</label><input id="channel" placeholder="e.g. Ocean Facts EN"></div>
-<div><label>Language</label><select id="language"><option value="en">English</option><option value="es">Spanish (Español)</option><option value="de">German (Deutsch)</option></select></div>
-<div><label>Voiceover</label><select id="voice"><option value="male">Male</option><option value="female">Female</option></select></div>
-<div><label>Target length</label><select id="minutes"><option>8</option><option selected>10</option><option>15</option><option>20</option><option>25</option></select></div>
+<div><label>Channel name (output folder)</label><input id="channel" placeholder="e.g. Ocean Facts EN"></div>
+<div><label>Target length (sirf auto-script ke liye)</label><select id="minutes"><option>8</option><option selected>10</option><option>15</option><option>20</option><option>25</option></select></div>
 <div><label>Style color</label><input id="color" type="color" value="#7c3aed"></div>
-<div class="full"><label>Apni script (optional — paste karein to wahi use hogi, warna auto script banegi)</label><textarea id="script" placeholder="Yahan apni script paste kar sakte hain…"></textarea></div>
-<div class="full"><label>Reference images (optional — scene backgrounds + thumbnail mein use hongi)</label><input id="refs" type="file" accept="image/*" multiple></div>
-<label class="check"><input type="checkbox" id="burn" checked> Captions video mein burn karein</label>
+<div class="full"><label>Reference images (bilkul optional — na dein to tool apne visuals use karega)</label><input id="refs" type="file" accept="image/*" multiple></div>
+<label class="check"><input type="checkbox" id="burn" checked> Captions video mein burn karein (Politics mein default off)</label>
 <label class="check"><input type="checkbox" id="watermark"> Thumbnail par mera avatar/logo watermark lagayein</label>
 <label class="check"><input type="checkbox" id="nvenc"> Nvidia GPU render (NVENC) — fail ho to CPU par auto-switch</label>
+</div></details>
 </div>
-<p><button id="go" onclick="generate()">▶ Video Banao</button>
-<button class="alt" onclick="demo()">Demo (1 minute test)</button></p>
-<small>Note: 8–25 minute ki video render honay mein waqt lagega. Pehle Demo se test kar lein.</small></div>
 
 <div class="card"><h3 style="margin-top:0">🔑 Settings — Free API Keys (optional)</h3>
 <p><small>Tool bina key ke bhi poora chalta hai. Behtar AI script ke liye apni <b>free</b> key yahan ek dafa paste kar dein — key sirf aap ke laptop ki <b>.env</b> file mein save hogi, kahin bheji nahi jati, aur dobara screen par show bhi nahi hoti.<br>
@@ -242,7 +317,7 @@ Free key yahan se milegi: <a href="https://aistudio.google.com/apikey" target="_
 </div><p id="updmsg"><small></small></p></div>
 
 <div class="card"><h3 style="margin-top:0">📦 Batch Queue (team / multi-channel)</h3>
-<p><small>CSV paste karein — har row ek video, ek ke baad ek render hogi, output har channel ke alag folder mein. Columns: topic,preset,language,voice,length,channel,niche,color,thumb_text (thumb_text optional, 3–5 words) — preset: bible / warning / politics / general</small></p>
+<p><small>CSV paste karein — har row ek video, ek ke baad ek render hogi, output har channel ke alag folder mein. 3-step batch: columns script_file,voiceover_file,preset,title — files tool ke folder ya uploads folder mein rakhein. Purane columns (topic,language,voice,length,channel) bhi chalte hain.</small></p>
 <textarea id="csv" placeholder="topic,language,voice,length,channel&#10;Ocean Mysteries,en,male,10,Ocean Facts EN&#10;Misterios del océano,es,female,8,Ocean Facts ES"></textarea>
 <p><button class="alt" onclick="batch()">Batch Start Karein</button></p></div>
 
@@ -251,7 +326,7 @@ Free key yahan se milegi: <a href="https://aistudio.google.com/apikey" target="_
 <script>
 const $=id=>document.getElementById(id);
 function selectedPreset(){return document.querySelector('input[name=preset]:checked').value;}
-function presetChanged(){$('factwarn').style.display=selectedPreset()==='politics'?'block':'none';thumbSuggest();}
+function presetChanged(){const p=selectedPreset();$('factwarn').style.display=p==='politics'?'block':'none';$('burn').checked=(p!=='politics');thumbSuggest();}
 let thumbTimer=null;
 function thumbSuggest(){clearTimeout(thumbTimer);thumbTimer=setTimeout(async()=>{const t=$('topic').value.trim();if(!t){$('thumbsug').textContent='';return;}try{const r=await fetch('/api/thumb-suggestion?preset='+selectedPreset()+'&topic='+encodeURIComponent(t));const j=await r.json();if(j.suggestion)$('thumbsug').innerHTML='💡 Auto suggestion: <b>'+j.suggestion+'</b> — pasand ho to khaali chhor dein, tool yehi lagayega. Apna text likhna ho to sirf 3–5 bare alfaaz likhein, poora title nahi.';}catch(e){}},450);}
 function showLog(lines){const el=$('log');el.style.display='block';el.textContent=lines.join('\n');el.scrollTop=el.scrollHeight;
@@ -290,13 +365,16 @@ async function readRefs(){
   }
   return out;
 }
+function scriptFileChosen(input){const f=input.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('script').value=r.result;if(!$('topic').value.trim()){const first=String(r.result).split(/[.!?\n]/)[0].trim();if(first)$('topic').value=first.slice(0,80);}thumbSuggest();};r.readAsText(f);}
+function voiceChosen(input){const f=input.files[0];const p=$('vopreview');if(!f){p.style.display='none';return;}p.src=URL.createObjectURL(f);p.style.display='block';$('voname').textContent='🎙️ '+f.name+' — yehi voiceover video mein chalegi.';}
+async function readVoiceover(){const f=$('voiceover').files[0];if(!f)return null;const data=await new Promise(res=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.readAsDataURL(f);});return {name:f.name,data};}
 async function generate(demoMode){
-  if(!$('topic').value.trim()){alert('Topic likhein pehle.');return;}
+  if(!demoMode&&!$('script').value.trim()&&!$('voiceover').files[0]&&!$('topic').value.trim()){alert('Script paste karein ya voiceover audio select karein — bas yehi chahiye.');return;}
   $('go').disabled=true;$('result').innerHTML='';
   const payload={topic:$('topic').value,niche:$('niche').value,channel:$('channel').value||'My Channel',
     preset:selectedPreset(),language:$('language').value,voice:$('voice').value,minutes:parseFloat($('minutes').value),
     color:$('color').value,thumb_text:$('thumb_text').value,script:$('script').value,burn_captions:$('burn').checked,
-    use_nvenc:$('nvenc').checked,avatar_watermark:$('watermark').checked,demo:!!demoMode,ref_images_b64:await readRefs()};
+    use_nvenc:$('nvenc').checked,avatar_watermark:$('watermark').checked,demo:!!demoMode,ref_images_b64:await readRefs(),voiceover_b64:demoMode?null:await readVoiceover()};
   const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const j=await r.json();if(!r.ok){alert('❌ '+j.error);$('go').disabled=false;return;}poll(j.job);
 }
@@ -311,7 +389,8 @@ async function saveKeys(){
   const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const j=await r.json();
   $('keymsg').innerHTML='<small>'+(r.ok?'✅ Keys save ho gayin. Ab AI script mode active hai.':'❌ '+j.error)+'</small>';
-  if(r.ok){for(const k of ['gemini','groq','pexels'])$('key-'+k).value='';loadKeys();}
+  if(r.ok){for(const k of ['gemini','groq','pexels'])$('key-'+k).value='';const dz=$('vodrop');if(dz){['dragover','dragenter'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor='var(--acc2)';}));['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor='';}));dz.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f){const dt=new DataTransfer();dt.items.add(f);$('voiceover').files=dt.files;voiceChosen($('voiceover'));}});}
+loadKeys();}
 }
 loadKeys();
 async function loadRepo(){
@@ -470,8 +549,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send(500, {"error": f"Update laganay mein masla aaya: {exc}. Aap ki files mehfooz hain, backup folder check karein."})
         if path == "/api/generate":
-            if not str(payload.get("topic") or "").strip():
-                return self._send(400, {"error": "Topic khaali hai. Pehle video ka topic/title likhein."})
+            if not (str(payload.get("topic") or "").strip()
+                    or str(payload.get("script") or "").strip()
+                    or (payload.get("voiceover_b64") or {}).get("data")):
+                return self._send(400, {"error": "Script paste karein ya voiceover audio select karein — bas yehi chahiye."})
+            vo_data = (payload.get("voiceover_b64") or {}).get("data") or ""
+            if len(vo_data) > 280_000_000:  # ~200 MB audio
+                return self._send(400, {"error": "Voiceover file bohat bari hai (max ~200 MB)."})
             if str(payload.get("language", "en")).lower() not in ("en", "es", "de"):
                 return self._send(400, {"error": "Language sirf English, Spanish ya German ho sakti hai."})
             if str(payload.get("voice", "male")).lower() not in ("male", "female"):
@@ -486,8 +570,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"job": start_job("generate", payload)})
         if path == "/api/batch":
             rows = list(csv.DictReader(io.StringIO(payload.get("csv") or "")))
-            if not rows or not any((r.get("topic") or "").strip() for r in rows):
-                return self._send(400, {"error": "CSV khaali hai ya 'topic' column nahi mila. Example format dekhein."})
+            if not rows or not any((r.get("title") or r.get("topic")
+                                    or r.get("script_file") or "").strip()
+                                   for r in rows):
+                return self._send(400, {"error": "CSV khaali hai. Columns: script_file,voiceover_file,preset,title — example dekhein."})
             if len(rows) > 100:
                 return self._send(400, {"error": "Ek batch mein max 100 videos rakhein."})
             for r in rows:
@@ -520,7 +606,8 @@ def main():
             "topic": demo_topics[args.preset],
             "niche": "documentary", "language": "en", "voice": "male",
             "minutes": 10, "channel": "Demo Channel", "color": "#7c3aed",
-            "burn_captions": True, "demo": True, "preset": args.preset,
+            "burn_captions": args.preset != "politics", "demo": True,
+            "preset": args.preset,
         })
         print(json.dumps(result, indent=2))
         return
