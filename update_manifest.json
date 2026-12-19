@@ -1,18 +1,18 @@
 {
   "app": "Abid Grow More CineForge",
-  "version": "2.2.0",
-  "notes": "v2.2.0: 3-step workflow — sirf script + voiceover + style, pictures deni nahi, baaki sab auto. AI illustrated characters thumbnails aur scenes mein. Politics newspaper editorial style (highlighter headline, seat charts, map, clock, document stamp, source line, reveal pacing, captions default off). Batch CSV: script_file,voiceover_file,preset,title. Aap ki videos, API keys aur avatar mehfooz rahenge.",
+  "version": "2.2.1",
+  "notes": "v2.2.1: FFmpeg fix — start ab FFmpeg check karke setup khud chala deta hai, setup FFmpeg do jagah se download karne ki koshish karta hai (gyan.dev, phir GitHub), aur FFmpeg na ho to tool ki screen par saaf Roman Urdu warning aati hai. Agar video par 'FFmpeg nahi mila' error aaya tha to update ke baad start dobara chalayein, setup khud FFmpeg download kar dega. Aap ki videos, API keys aur avatar mehfooz rahenge.",
   "include_avatar": false,
   "files": [
     {
       "path": "app.py",
-      "sha256": "3d771ab8770b74c2508208f0cf3a578241c3a14eeaef5bc156915590435015b8",
-      "size": 40398
+      "sha256": "cdd076791936530fe5d8a90692a16122d5f172c400ce52f298a29b1178e0ae76",
+      "size": 41289
     },
     {
       "path": "cineforge.py",
-      "sha256": "7748b563d53dcb4a88940f3ee8f00424a48d753f70f862ddb4b6ab0b606572b3",
-      "size": 145941
+      "sha256": "f7ed808e3de556b7d16e87a74ee43783ad0ebb67d679b77707d53b4e7b25d0d4",
+      "size": 146406
     },
     {
       "path": "updater.py",
@@ -26,12 +26,12 @@
     },
     {
       "path": "README.md",
-      "sha256": "2c70f6c1b5296fcbf57bf0e54d535df7baa3def08344fa6631a5a963f4e45afa",
-      "size": 20383
+      "sha256": "0e2a1df7df6f74f9571a47942aa61c72fbe081c313ff5b4e55230522386ff61f",
+      "size": 20715
     },
     {
       "path": "VERSION",
-      "sha256": "c4a2383a03bdb6739d16a0e24058e4b9c7da4e63d203e0be2f448868cc03c530",
+      "sha256": "fe650098093fad42070e8a2cacfb216a6c416af57bd26dd6ff479fef69f8bc71",
       "size": 6
     },
     {
@@ -41,13 +41,13 @@
     },
     {
       "path": "start.bat",
-      "sha256": "5bf35febf20b75d463cbfad01be8cce0917da6ba3d7503c9e2700590fb0d6e00",
-      "size": 1207
+      "sha256": "b9efa9d39eae06a9ad9fc83bb8003d64a1f15e4a4c5e27585b81090dbd4b23ce",
+      "size": 2344
     },
     {
       "path": "setup.bat",
-      "sha256": "af9fbef2925e21166142d037a7248c5d3dd27b04ad6c3dc1114f25b7aaf5a872",
-      "size": 4201
+      "sha256": "37b0b4068bec4068b3eaddc58b4fc3d6948c00cbbb948b779d5ed1ad31ebcfb1",
+      "size": 6479
     },
     {
       "path": "start.sh",

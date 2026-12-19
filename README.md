@@ -147,7 +147,7 @@ Aap ko khud kuch install nahi karna. Tool khud sab kar lega:
 
 ### Manual tareeqa (sirf agar auto-setup fail ho)
 - Python: https://www.python.org/downloads/ — install karte waqt **"Add Python to PATH"** tick karein, phir `setup.bat` dobara chalayein.
-- FFmpeg: https://www.gyan.dev/ffmpeg/builds/ se `ffmpeg-release-essentials.zip` download karke andar ke `bin` folder se `ffmpeg.exe` aur `ffprobe.exe` tool ke `bin` folder mein copy kar dein.
+- FFmpeg: pehle `setup` dobara chalayein, woh khud do jagah (gyan.dev, phir GitHub) se download karne ki koshish karega. Phir bhi na ho to https://www.gyan.dev/ffmpeg/builds/ se `ffmpeg-release-essentials.zip` download karke andar ke `bin` folder se `ffmpeg.exe` aur `ffprobe.exe` tool ke `bin` folder mein copy kar dein, phir `start` chalayein.
 
 ---
 
@@ -260,7 +260,7 @@ Key sirf aap ke laptop ki local `.env` file mein save hoti hai. Kahin bheji nahi
 |---|---|
 | Setup mein "Python auto-install" ke baad ruk gaya | Window band karke `start.bat` dobara chalayein — ye normal hai |
 | "winget nahi hai" wala message | Upar diye gaye manual tareeqay se Python install karke `setup.bat` dobara chalayein |
-| "FFmpeg auto-download nahi ho saka" | Internet check karein, ya manual tareeqay se `ffmpeg.exe` tool ke `bin` folder mein copy kar dein |
+| "FFmpeg nahi hai" / "FFmpeg nahi mila" | Tool band karein, tool ke folder mein **`setup`** par double-click karein aur setup mukammal honay dein (internet on rakhein) — FFmpeg khud download ho jayega. Phir **`start`** dobara chalayein. Naye version mein `start` khud bhi FFmpeg check karke setup chala deta hai |
 | Voiceover silent aaya | Internet check karein. Voice ke liye internet lazmi hai; bina internet tool silent audio ke saath render kar deta hai taake kaam ruke nahi |
 | Script basic/template jaisi hai | `.env` mein free Gemini/Groq key lagayein, ya apni script paste karein |
 | Render slow hai | NVENC tick karein. Lambi (25 min) video mein waqt lagega — batch queue raat ko chala kar chhor dein |
@@ -268,7 +268,7 @@ Key sirf aap ke laptop ki local `.env` file mein save hoti hai. Kahin bheji nahi
 
 ---
 
-**Abid Grow More CineForge v2.0** — free resources par, aap ke apne laptop par. 🚀
+**Abid Grow More CineForge v2.2.1** — free resources par, aap ke apne laptop par. 🚀
 
 ---
 

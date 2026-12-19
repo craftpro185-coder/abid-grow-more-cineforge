@@ -67,30 +67,54 @@ if errorlevel 1 (
 )
 
 rem ---------- 4) FFmpeg ----------
-if exist "bin\ffmpeg.exe" (
-  echo [4/4] FFmpeg tool ke bin folder mein pehle se mojood hai.
-  goto :done
-)
+rem Pehle check: tool ke bin folder mein hai aur chal bhi raha hai?
+if exist "bin\ffmpeg.exe" if exist "bin\ffprobe.exe" goto :ffmpeg_verify_local
+goto :ffmpeg_check_system
+
+:ffmpeg_verify_local
+"bin\ffmpeg.exe" -version >nul 2>nul
+if errorlevel 1 goto :ffmpeg_redownload
+"bin\ffprobe.exe" -version >nul 2>nul
+if errorlevel 1 goto :ffmpeg_redownload
+echo [4/4] FFmpeg tool ke bin folder mein pehle se mojood hai aur chal raha hai.
+goto :done
+
+:ffmpeg_redownload
+echo [4/4] FFmpeg ki file hai lekin chal nahi rahi. Dobara download hoga...
+goto :ffmpeg_download
+
+:ffmpeg_check_system
 where ffmpeg >nul 2>nul
-if not errorlevel 1 (
-  echo [4/4] FFmpeg system par pehle se install hai.
-  goto :done
-)
-echo [4/4] FFmpeg nahi mila. Portable FFmpeg auto-download ho raha hai ^(~80 MB, sirf ek dafa^)...
+if errorlevel 1 goto :ffmpeg_download
+where ffprobe >nul 2>nul
+if errorlevel 1 goto :ffmpeg_download
+ffmpeg -version >nul 2>nul
+if errorlevel 1 goto :ffmpeg_download
+echo [4/4] FFmpeg system par pehle se install hai aur chal raha hai.
+goto :done
+
+:ffmpeg_download
+echo [4/4] FFmpeg nahi mila. Portable FFmpeg auto-download ho raha hai.
+echo       Takreeban 80 MB hai, sirf ek dafa download hoga.
+echo       Internet on rakhein aur is window ko band na karein.
 if not exist "bin" mkdir "bin"
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$ErrorActionPreference='Stop'; try { Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile 'bin\ffmpeg.zip'; Expand-Archive -Path 'bin\ffmpeg.zip' -DestinationPath 'bin\_extract' -Force; $ff = Get-ChildItem -Path 'bin\_extract' -Recurse -Filter 'ffmpeg.exe' | Select-Object -First 1; $fp = Get-ChildItem -Path 'bin\_extract' -Recurse -Filter 'ffprobe.exe' | Select-Object -First 1; Copy-Item $ff.FullName 'bin\ffmpeg.exe' -Force; Copy-Item $fp.FullName 'bin\ffprobe.exe' -Force; Remove-Item 'bin\ffmpeg.zip' -Force; Remove-Item 'bin\_extract' -Recurse -Force; Write-Host 'FFmpeg download mukammal.' } catch { Write-Host ('Download fail: ' + $_.Exception.Message); exit 1 }"
-if errorlevel 1 (
-  echo.
-  echo [ERROR] FFmpeg auto-download nahi ho saka ^(internet ya site ka masla ho sakta hai^).
-  echo Manual tareeqa:
-  echo   1. https://www.gyan.dev/ffmpeg/builds/ se "ffmpeg-release-essentials.zip" download karein
-  echo   2. Zip khol kar andar "bin" folder se ffmpeg.exe aur ffprobe.exe
-  echo      is tool ke "bin" folder mein copy kar dein
-  echo   3. Phir start.bat chalayein
-  pause
-  exit /b 1
-)
+call :try_ffmpeg_download "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" "gyan.dev se"
+if not errorlevel 1 goto :done
+echo.
+echo Pehli koshish nakaam hui. Doosri jagah se koshish ho rahi hai...
+call :try_ffmpeg_download "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" "GitHub BtbN se"
+if not errorlevel 1 goto :done
+echo.
+echo [ERROR] FFmpeg auto-download nahi ho saka. Internet check karke
+echo setup dobara chalayein - aksar doosri dafa ho jata hai.
+echo.
+echo Agar phir bhi na ho to manual tareeqa:
+echo   1. https://www.gyan.dev/ffmpeg/builds/ se "ffmpeg-release-essentials.zip" download karein
+echo   2. Zip khol kar andar "bin" folder se ffmpeg.exe aur ffprobe.exe
+echo      is tool ke "bin" folder mein copy kar dein
+echo   3. Phir start.bat chalayein
+pause
+exit /b 1
 
 :done
 echo.
@@ -98,4 +122,30 @@ echo ============================================================
 echo   Setup mukammal! Ab start.bat par double-click karein,
 echo   browser khud khul jayega.
 echo ============================================================
+if "%~1"=="nopause" exit /b 0
 pause
+exit /b 0
+
+rem ---------- FFmpeg download ki ek koshish ----------
+rem %~1 = zip ka URL, %~2 = naam jo screen par dikhega
+:try_ffmpeg_download
+echo   Koshish: FFmpeg %~2 download ho raha hai...
+if exist "bin\ffmpeg.zip" del /q "bin\ffmpeg.zip" >nul 2>nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '%~1' -OutFile 'bin\ffmpeg.zip' -UseBasicParsing"
+if not errorlevel 1 goto :extract_ffmpeg
+echo   PowerShell download nakaam. curl se koshish ho rahi hai...
+where curl.exe >nul 2>nul
+if errorlevel 1 exit /b 1
+curl.exe -L --fail --retry 2 -o "bin\ffmpeg.zip" "%~1"
+if errorlevel 1 exit /b 1
+
+:extract_ffmpeg
+echo   Download ho gaya. Ab FFmpeg nikala ja raha hai...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; if (Test-Path 'bin\_extract') { Remove-Item 'bin\_extract' -Recurse -Force }; Expand-Archive -Path 'bin\ffmpeg.zip' -DestinationPath 'bin\_extract' -Force; $ff = Get-ChildItem -Path 'bin\_extract' -Recurse -Filter 'ffmpeg.exe' | Select-Object -First 1; $fp = Get-ChildItem -Path 'bin\_extract' -Recurse -Filter 'ffprobe.exe' | Select-Object -First 1; if (-not $ff -or -not $fp) { throw 'zip mein ffmpeg.exe/ffprobe.exe nahi mila' }; Copy-Item $ff.FullName 'bin\ffmpeg.exe' -Force; Copy-Item $fp.FullName 'bin\ffprobe.exe' -Force; Remove-Item 'bin\ffmpeg.zip' -Force; Remove-Item 'bin\_extract' -Recurse -Force"
+if errorlevel 1 exit /b 1
+"bin\ffmpeg.exe" -version >nul 2>nul
+if errorlevel 1 exit /b 1
+"bin\ffprobe.exe" -version >nul 2>nul
+if errorlevel 1 exit /b 1
+echo   FFmpeg download aur confirm ho gaya.
+exit /b 0

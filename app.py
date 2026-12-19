@@ -228,6 +228,7 @@ small{color:var(--mut)}
 .preset input{width:auto;margin-right:8px}
 .preset b{font-size:16px}.preset small{display:block;margin-top:6px;line-height:1.45}
 .preset:has(input:checked){border-color:var(--acc2);background:#1d1830}
+.ffmpegwarn{display:block;background:#3a1414;border:2px solid #ef4444;border-radius:12px;padding:14px 18px;margin:14px 0;color:#fecaca;font-weight:700}
 .warnbox{display:none;background:#3a1414;border:1px solid #b91c1c;border-radius:12px;padding:12px 16px;margin-top:12px;color:#fecaca}
 </style></head><body><div class="wrap">
 <header class="hero">
@@ -239,6 +240,7 @@ small{color:var(--mut)}
 </header>
 <p class="sub">HD Video Maker <b id="ver">v__VERSION__</b> — script, voiceover, motion graphics, infographics, captions aur thumbnail, sab ek jagah. Free resources only, aap ke apne laptop par.</p>
 <div class="steps"><span>1️⃣ Script dein</span><span>→</span><span>2️⃣ Voiceover dein</span><span>→</span><span>3️⃣ Editing style chunein</span><span>→</span><span>▶ Generate — baaki sab auto</span></div>
+__FFMPEG_WARNING__
 <div class="chips"><span>🇬🇧 English</span><span>🇪🇸 Spanish</span><span>🇩🇪 German</span><span>🎙️ Male/Female voice</span><span>📺 1920×1080 HD</span><span>📦 Batch queue</span><span>🆓 Free only</span></div>
 
 <div class="card">
@@ -449,6 +451,20 @@ async function batch(){
 </script></body></html>"""
 
 
+
+def ffmpeg_warning_html():
+    """FFmpeg na ho to homepage par saaf Roman Urdu warning banner."""
+    try:
+        if cineforge.ffmpeg_available():
+            return ""
+    except Exception:
+        return ""
+    return ('<div class="ffmpegwarn">⚠️ FFmpeg nahi hai — video nahi banegi. '
+            'Tool band karke <b>setup</b> chalaye, woh khud download kar dega. '
+            'Tareeqa: ye page aur kaali window band karein, tool ke folder mein '
+            '<b>setup</b> par double-click karein, setup mukammal honay dein '
+            '(internet on rakhein), phir <b>start</b> dobara chalayein.</div>')
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -467,7 +483,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
-            return self._send(200, HTML.replace("__VERSION__", updater.current_version()), "text/html; charset=utf-8")
+            page = HTML.replace("__VERSION__", updater.current_version())
+            page = page.replace("__FFMPEG_WARNING__", ffmpeg_warning_html())
+            return self._send(200, page, "text/html; charset=utf-8")
         if path == "/api/settings":
             return self._send(200, settings_status())
         if path == "/api/thumb-suggestion":

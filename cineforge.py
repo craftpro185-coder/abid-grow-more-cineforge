@@ -100,6 +100,22 @@ def _find_tool(name):
 FFMPEG = _find_tool("ffmpeg")
 FFPROBE = _find_tool("ffprobe")
 
+FFMPEG_MISSING_MSG = (
+    "FFmpeg nahi hai — tool band karke setup chalaye, "
+    "woh khud download kar dega. Tareeqa: browser aur kaali window band "
+    "karein, tool ke folder mein setup par double-click karein, setup "
+    "mukammal honay dein (internet on rakhein), phir start dobara chalayein.")
+
+
+def ffmpeg_available():
+    """FFmpeg + FFprobe dono mojood hain? Har dafa fresh check, taake
+    setup ke baad (tool restart par) sahi jawab mile."""
+    for name in ("ffmpeg", "ffprobe"):
+        local = BASE_DIR / "bin" / (name + (".exe" if os.name == "nt" else ""))
+        if not (local.exists() or shutil.which(name)):
+            return False
+    return True
+
 
 # ---------------------------------------------------------------- utilities
 def load_env():
@@ -2504,10 +2520,8 @@ def generate(config, log=print):
     Returns dict with output paths.
     """
     load_env()
-    if not (Path(FFMPEG).exists() or shutil.which("ffmpeg")) or \
-            not (Path(FFPROBE).exists() or shutil.which("ffprobe")):
-        raise RuntimeError("FFmpeg nahi mila. README mein diye gaye link se FFmpeg "
-                           "install karein aur dobara try karein.")
+    if not ffmpeg_available():
+        raise RuntimeError(FFMPEG_MISSING_MSG)
     topic = (config.get("topic") or config.get("title") or "").strip()
     if not topic:
         script_text = (config.get("script") or "").strip()
