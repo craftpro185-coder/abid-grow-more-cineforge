@@ -17,7 +17,7 @@ import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import cineforge
 import updater
@@ -76,6 +76,7 @@ def start_job(kind, payload):
                         "channel": (row.get("channel") or "My Channel").strip(),
                         "preset": (row.get("preset") or "general").strip().lower(),
                         "color": (row.get("color") or "#7c3aed").strip(),
+                        "thumb_text": (row.get("thumb_text") or "").strip(),
                         "burn_captions": True,
                         "use_nvenc": bool(payload.get("use_nvenc")),
                     }
@@ -194,7 +195,8 @@ small{color:var(--mut)}
 </div>
 
 <div class="card"><div class="grid">
-<div class="full"><label>Video topic / title *</label><input id="topic" placeholder="e.g. 10 Unsolved Mysteries of the Deep Ocean"></div>
+<div class="full"><label>Video topic / title *</label><input id="topic" placeholder="e.g. 7 Dangerous Things Christians Do at Funerals" oninput="thumbSuggest()"></div>
+<div class="full"><label>Thumbnail text (3–5 words) — khaali chhorein to tool khud bana dega</label><input id="thumb_text" maxlength="60" placeholder="e.g. NEVER DO THIS!"><small id="thumbsug" style="display:block;margin-top:6px"></small></div>
 <div><label>Niche</label><input id="niche" placeholder="e.g. documentary, history, tech, health"></div>
 <div><label>Channel name (preset / output folder)</label><input id="channel" placeholder="e.g. Ocean Facts EN"></div>
 <div><label>Language</label><select id="language"><option value="en">English</option><option value="es">Spanish (Español)</option><option value="de">German (Deutsch)</option></select></div>
@@ -240,7 +242,7 @@ Free key yahan se milegi: <a href="https://aistudio.google.com/apikey" target="_
 </div><p id="updmsg"><small></small></p></div>
 
 <div class="card"><h3 style="margin-top:0">📦 Batch Queue (team / multi-channel)</h3>
-<p><small>CSV paste karein — har row ek video, ek ke baad ek render hogi, output har channel ke alag folder mein. Columns: topic,preset,language,voice,length,channel,niche,color — preset: bible / warning / politics / general</small></p>
+<p><small>CSV paste karein — har row ek video, ek ke baad ek render hogi, output har channel ke alag folder mein. Columns: topic,preset,language,voice,length,channel,niche,color,thumb_text (thumb_text optional, 3–5 words) — preset: bible / warning / politics / general</small></p>
 <textarea id="csv" placeholder="topic,language,voice,length,channel&#10;Ocean Mysteries,en,male,10,Ocean Facts EN&#10;Misterios del océano,es,female,8,Ocean Facts ES"></textarea>
 <p><button class="alt" onclick="batch()">Batch Start Karein</button></p></div>
 
@@ -249,7 +251,9 @@ Free key yahan se milegi: <a href="https://aistudio.google.com/apikey" target="_
 <script>
 const $=id=>document.getElementById(id);
 function selectedPreset(){return document.querySelector('input[name=preset]:checked').value;}
-function presetChanged(){$('factwarn').style.display=selectedPreset()==='politics'?'block':'none';}
+function presetChanged(){$('factwarn').style.display=selectedPreset()==='politics'?'block':'none';thumbSuggest();}
+let thumbTimer=null;
+function thumbSuggest(){clearTimeout(thumbTimer);thumbTimer=setTimeout(async()=>{const t=$('topic').value.trim();if(!t){$('thumbsug').textContent='';return;}try{const r=await fetch('/api/thumb-suggestion?preset='+selectedPreset()+'&topic='+encodeURIComponent(t));const j=await r.json();if(j.suggestion)$('thumbsug').innerHTML='💡 Auto suggestion: <b>'+j.suggestion+'</b> — pasand ho to khaali chhor dein, tool yehi lagayega. Apna text likhna ho to sirf 3–5 bare alfaaz likhein, poora title nahi.';}catch(e){}},450);}
 function showLog(lines){const el=$('log');el.style.display='block';el.textContent=lines.join('\n');el.scrollTop=el.scrollHeight;
   $('status').style.display='block';$('barwrap').style.display='block';
   let pct=5;const m=lines.join('\n').match(/Scene (\d+)\/(\d+) render/g);
@@ -291,7 +295,7 @@ async function generate(demoMode){
   $('go').disabled=true;$('result').innerHTML='';
   const payload={topic:$('topic').value,niche:$('niche').value,channel:$('channel').value||'My Channel',
     preset:selectedPreset(),language:$('language').value,voice:$('voice').value,minutes:parseFloat($('minutes').value),
-    color:$('color').value,script:$('script').value,burn_captions:$('burn').checked,
+    color:$('color').value,thumb_text:$('thumb_text').value,script:$('script').value,burn_captions:$('burn').checked,
     use_nvenc:$('nvenc').checked,avatar_watermark:$('watermark').checked,demo:!!demoMode,ref_images_b64:await readRefs()};
   const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const j=await r.json();if(!r.ok){alert('❌ '+j.error);$('go').disabled=false;return;}poll(j.job);
@@ -387,6 +391,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, HTML.replace("__VERSION__", updater.current_version()), "text/html; charset=utf-8")
         if path == "/api/settings":
             return self._send(200, settings_status())
+        if path == "/api/thumb-suggestion":
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                preset = cineforge.normalize_preset((q.get("preset") or ["general"])[0])
+            except ValueError:
+                preset = "general"
+            topic = (q.get("topic") or [""])[0][:200]
+            return self._send(200, {"suggestion":
+                                    cineforge.suggest_thumbnail_text(topic, preset)})
         if path == "/api/version":
             return self._send(200, {"version": updater.current_version()})
         if path == "/api/github-repo":

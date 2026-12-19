@@ -1,18 +1,18 @@
 {
   "app": "Abid Grow More CineForge",
-  "version": "2.0.1",
-  "notes": "v2.0.1: GitHub repo se seedha auto-update (Release ki zaroorat nahi), repo pehle se set hai (craftpro185-coder/abid-grow-more-cineforge), avatar GitHub clone par khud ban jata hai, .gitignore shamil. Aap ki videos, API keys aur avatar mehfooz rahenge.",
+  "version": "2.1.0",
+  "notes": "v2.1.0: Thumbnail overhaul — reference channels wala formula: sirf 3-5 bare alfaaz, bare illustrated characters (robed figure, pareshan aadmi, stick mascot, suited figures + Capitol), har preset ka apna background aur accent rang, UI mein Thumbnail text (3-5 words) box auto-suggestion ke saath. Aap ki videos, API keys aur avatar mehfooz rahenge.",
   "include_avatar": false,
   "files": [
     {
       "path": "app.py",
-      "sha256": "65a49ffc3ff579e3a46a1b8e1a165d2ec0b9d0999357e0b1cccda8a6e164d9dc",
-      "size": 32814
+      "sha256": "c4dc5e4006c4cf16c7f54ce175e67fc33b96fe05c25f68834f259e4d8c54b819",
+      "size": 34276
     },
     {
       "path": "cineforge.py",
-      "sha256": "6414c5b82f599072401ca6d1c5a866b79599e2366778319b0783a1f7f75b2b2b",
-      "size": 84545
+      "sha256": "bcaa1051bc6e2c73ad1fd843e2518edd8f628116e3cd64c3e6dc688f2b8c577b",
+      "size": 120106
     },
     {
       "path": "updater.py",
@@ -26,12 +26,12 @@
     },
     {
       "path": "README.md",
-      "sha256": "c12877050686f09edac79b3b000e9e3bc5c9fead594fed293c7f4156fea189e3",
-      "size": 17335
+      "sha256": "fbc568ffa092897a6665ef02ae9230d354a07d6d3367c71c01384b5ccdc98f88",
+      "size": 18862
     },
     {
       "path": "VERSION",
-      "sha256": "fe840f52fb5578d3f77eb497115eb02c6036601c3a53e60df7995c7276baa77a",
+      "sha256": "c89b87c262e9d5ffd20e73aac74a1772adcc9f5a21682cc33adcf5086e5fef5c",
       "size": 6
     },
     {
@@ -61,8 +61,8 @@
     },
     {
       "path": "batch_example.csv",
-      "sha256": "7ec947bc12d622d35b9e996565dc2accfcf367ee1f91aaceb49946260dbe8fa3",
-      "size": 489
+      "sha256": "24ab3ab98e73fdd0d31370fbc4364f539e711c05947fbf2c0bd7402f3723daa3",
+      "size": 553
     },
     {
       "path": ".gitignore",

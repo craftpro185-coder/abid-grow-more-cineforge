@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Abid Grow More CineForge — HD Video Maker (v2.0)
+Abid Grow More CineForge — HD Video Maker (v2.1.0)
 Core pipeline: script -> voiceover -> motion-graphic scenes -> captions
 -> thumbnails -> 1920x1080 MP4 render with FFmpeg.
 
@@ -16,6 +16,7 @@ import asyncio
 import json
 import math
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -125,8 +126,9 @@ FONT_STYLES = {
                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
                "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf"]),
     "condensed": (["impact.ttf", "arialnb.ttf", "ariblk.ttf", "arialbd.ttf"],
-                  ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                   "/usr/share/fonts/truetype/noto/NotoSans-CondensedBold.ttf"]),
+                  ["/usr/share/fonts/truetype/noto/NotoSans-CondensedExtraBold.ttf",
+                   "/usr/share/fonts/truetype/noto/NotoSans-CondensedBold.ttf",
+                   "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]),
     "sans": (["segoeuib.ttf", "segoeui.ttf", "arialbd.ttf", "arial.ttf"],
              ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
               "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]),
@@ -976,131 +978,827 @@ def _draw_politics_scene(scene, index, total, topic, channel, ref_image=None):
 
 
 
-def _caps_lines(draw, text, max_w, max_h, start=118):
-    return _fit_font(draw, text.upper(), max_w, max_h, "condensed", start, min_size=54)
+# ------------------------------------------------- thumbnail engine v2.1
+# Reference formula: 3-5 words only, HUGE condensed caps, bare characters,
+# ek accent rang. Poora lamba title thumbnail par KABHI nahi.
+_TS = 2  # supersample factor (clean edges, phir 1280x720 par downscale)
 
-def _draw_keyword_line(draw, x, y, line, fnt, base, keyword_color, stroke=None):
-    """Line draw karo, sab se lamba lafz keyword rang mein."""
-    words = line.split()
+def _pt(points):
+    return [(x * _TS, y * _TS) for x, y in points]
+
+def _bx(box):
+    return [v * _TS for v in box]
+
+def _tfont(size):
+    return font_style(int(size * _TS), "condensed")
+
+def _poly(draw, pts, fill, outline=None, width=4):
+    draw.polygon(_pt(pts), fill=fill, outline=outline, width=int(width * _TS))
+
+def _ell(draw, box, fill=None, outline=None, width=4):
+    draw.ellipse(_bx(box), fill=fill, outline=outline, width=int(width * _TS))
+
+def _line(draw, pts, fill, width=6):
+    draw.line(_pt(pts), fill=fill, width=int(width * _TS), joint="curve")
+
+def _rect(draw, box, fill=None, outline=None, width=4):
+    draw.rectangle(_bx(box), fill=fill, outline=outline, width=int(width * _TS))
+
+def _rrect(draw, box, radius=18, fill=None, outline=None, width=4):
+    draw.rounded_rectangle(_bx(box), radius=int(radius * _TS), fill=fill,
+                           outline=outline, width=int(width * _TS))
+
+# ---------------------------------------------------------- hook text (3-5 words)
+_THUMB_STOP = {
+    "THE", "A", "AN", "OF", "TO", "IN", "ON", "FOR", "AND", "OR", "IS", "ARE",
+    "YOU", "YOUR", "THIS", "THAT", "IT", "ITS", "FROM", "BY", "AS",
+    "AT", "BE", "WILL", "CAN", "DO", "DOES", "WHAT", "WHEN", "WHO", "WHY",
+    "HOW", "IF", "SO", "JUST", "REALLY", "ACTUALLY", "ABOUT", "INTO", "OVER",
+    "AFTER", "BEFORE", "THAN", "THEN", "THERE", "THESE", "THOSE", "EVERY",
+    "ONE", "ALL", "ANY", "MOST", "MORE", "VERY", "BIBLICAL", "WISDOM",
+    "DAY", "EXPLAINED", "GUIDE", "SIMPLE", "FULL", "VIDEO", "WATCH",
+}
+_THUMB_POWER = {
+    "NEVER": 10, "DANGEROUS": 9, "WARNING": 9, "SECRET": 8, "GOD": 8,
+    "JESUS": 8, "SENATE": 8, "TRUMP": 8, "HOUSE": 7, "COURT": 7,
+    "VOTE": 7, "VOTES": 7, "BLOCKED": 8, "SHOCKER": 8, "EXPOSED": 8,
+    "DEMONS": 8, "SIN": 7, "PRAY": 6, "PRAYER": 6, "FAITH": 6, "SOUL": 7,
+    "HEAVEN": 7, "HELL": 8, "MISTAKE": 7, "MISTAKES": 7, "STOP": 8,
+    "WALK": 5, "ANGRY": 6, "WORRY": 6, "FEAR": 7, "MONEY": 6, "DEATH": 8,
+}
+
+def _clean_words(topic):
+    text = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", topic or "")
+    text = text.replace("—", " ").replace("–", "-").replace("|", " ")
+    words = []
+    for w in text.upper().split():
+        w = w.strip(".,:;!?\"'“”‘’")
+        if w:
+            words.append(w)
+    return words
+
+def _content_words(words):
+    return [w for w in words if w not in _THUMB_STOP or w in ("NEVER", "WHY")]
+
+def _top_content(words, count=4):
+    """Score ke hisaab se best alfaaz, asal order mein."""
+    content = _content_words(words)
+    if len(content) <= count:
+        return content
+    scored = sorted(range(len(content)),
+                    key=lambda i: -(_THUMB_POWER.get(content[i], 3)
+                                    + min(len(content[i]), 9) / 3 - i * 0.35))
+    keep = sorted(scored[:count])
+    return [content[i] for i in keep]
+
+def suggest_thumbnail_text(topic, preset="general"):
+    """Title se 3-5 alfaaz ka thumbnail hook. UI suggestion ke liye bhi."""
+    hooks = _thumb_hooks(topic, preset)
+    return hooks[0]["main"] if hooks else "WATCH THIS!"
+
+def _thumb_hooks(topic, preset="general", override=""):
+    """3 variants ke hook dicts: main (3-5 words), accent, big (number)."""
+    words = _clean_words(topic)
+    numbers = _topic_numbers(topic)
+    big = numbers[0].strip() if numbers else ""
+    override = " ".join(_clean_words(override)[:5])
+    if override:
+        main = override
+        parts = main.split()
+        accent = " ".join(parts[-2:]) if preset == "warning" and len(parts) > 3 else ""
+        if accent:
+            main = " ".join(parts[:-2])
+        return [{"main": main, "accent": accent, "big": big},
+                {"main": main + ("!" if not main.endswith(("!", "?")) else ""),
+                 "accent": accent, "big": big},
+                {"main": main, "accent": accent, "big": big}]
+    content = _content_words(words)
+    upper = " ".join(words)
+    if preset == "politics":
+        entities = ["SENATE", "HOUSE", "TRUMP", "SUPREME COURT", "CONGRESS",
+                    "PRESIDENT", "DEMOCRATS", "REPUBLICANS", "TEXAS", "COURT"]
+        entity = next((e for e in entities if e in upper), "")
+        actions = [("BLOCKED", "BLOCKED!"), ("VETO", "VETOED!"),
+                   ("SUED", "SUED!"), ("WON", "WINS BIG!"), ("LOST", "LOSES!"),
+                   ("SHOCK", "SHOCKER!"), ("EXPOSED", "EXPOSED!"),
+                   ("COLLAPSE", "COLLAPSE!"), ("DEFEAT", "DEFEATED!"),
+                   ("RUSH", "RUSHED!"), ("SPLIT", "SPLIT!")]
+        action = next((a for k, a in actions if k in upper), "SHOCKER!")
+        if entity:
+            main = f"{entity} {action}"
+        else:
+            main = " ".join(_top_content(words, 3)) + "!"
+        alt_word = "VOTES?!" if big and "-" in big else "BOMBSHELL!"
+        return [{"main": main, "accent": "", "big": big or "VOTE?!"},
+                {"main": alt_word, "accent": entity or "WASHINGTON",
+                 "big": big or "VOTE?!"},
+                {"main": main.replace("!", "?!"), "accent": "JUST IN",
+                 "big": big or "VOTE?!"}]
+    if preset == "warning":
+        # red-box phrase: AT/IN/WHEN ke baad wala hissa, warna aakhri 2 alfaaz
+        accent = ""
+        for marker in (" AT ", " IN ", " WHEN ", " BEFORE "):
+            if marker in " " + upper + " ":
+                tail = (" " + upper + " ").split(marker, 1)[1].split()
+                tail = [w for w in tail if w not in _THUMB_STOP and w not in ("WARNING","BIBLICAL","CHRISTIANS")][:2]
+                if tail:
+                    accent = (marker.strip() + " " + " ".join(tail))[:22]
+                break
+        if "PRAY" in upper or "PRAYER" in upper:
+            accent = "PRAYER WARNING"
+        if not accent and len(content) >= 2:
+            accent = " ".join(content[-2:])
+        num = big if big and big.isdigit() else ""
+        noun = next((w for w in content if w in
+                     ("MISTAKES", "THINGS", "SIGNS", "PEOPLE", "HABITS",
+                      "GIFTS", "DREAMS", "WORDS")), "MISTAKES")
+        danger = "DANGEROUS" if "DANGEROUS" in upper else "DEADLY"
+        return [{"main": "NEVER DO THIS!", "accent": accent or "BE CAREFUL", "big": ""},
+                {"main": f"{num} {danger} {noun}".strip(), "accent": accent, "big": ""},
+                {"main": "NEVER IGNORE THIS!", "accent": accent or "GOD'S WARNING", "big": ""}]
+    # bible / general
+    if "EVERY DAY" in upper:
+        base = [w for w in content if w not in ("EVERY", "DAY")]
+        hook = " ".join(base[:3] + ["DAILY"])
+    elif words and words[0] == "WHY":
+        tail = [w for w in words[1:] if w not in ("FEEL", "DO", "DOES", "I", "ME", "SO", "VERY")]
+        hook = "WHY " + " ".join(tail[:4]) + "?"
+    elif "NEVER" in upper:
+        i = words.index("NEVER")
+        tail = words[i:i + 4]
+        while tail and tail[-1] in _THUMB_STOP:
+            tail.pop()
+        hook = " ".join(tail)
+        if len(hook.split()) < 3:
+            hook = "NEVER DO THIS!"
+    elif big and big.isdigit():
+        hook = " ".join([big] + [w for w in content if w != big][:3])
+    else:
+        hook = " ".join(_top_content(words, 4))
+    hook = hook.strip(" .") or "WATCH THIS!"
+    short = " ".join(_top_content(words, 3)) or hook
+    punct = "?" if hook.endswith("?") else "!"
+    return [{"main": hook, "accent": "", "big": ""},
+            {"main": short + punct, "accent": "", "big": ""},
+            {"main": hook if hook.endswith(("!", "?")) else hook + "!",
+             "accent": "", "big": ""}]
+
+# ---------------------------------------------------------- characters (vector)
+_SKIN = (238, 183, 140)
+_SKIN_D = (198, 138, 96)
+_HAIR = (62, 42, 30)
+_OUT = (74, 52, 36)  # cartoon outline
+
+def _face(draw, cx, cy, r, mood="calm", beard=True, hair=_HAIR, skin=_SKIN, long_hair=True):
+    """Bara expressive cartoon chehra. r = head radius (720-space)."""
+    if beard:
+        # beard pehle (chehray ke peechay, neeche nokdaar)
+        _poly(draw, [(cx - r * .92, cy - r * .1), (cx - r * .78, cy + r * .95),
+                     (cx, cy + r * 1.55), (cx + r * .78, cy + r * .95),
+                     (cx + r * .92, cy - r * .1)], fill=hair, outline=_OUT, width=4)
+    _ell(draw, [cx - r, cy - r * 1.12, cx + r, cy + r * .92],
+         fill=skin, outline=_OUT, width=4)
+    # baal: curved hairline (helmet jaisa flat nahi)
+    draw.pieslice(_bx([cx - r * 1.06, cy - r * 1.42, cx + r * 1.06, cy + r * .34]),
+                  start=180, end=360, fill=hair)
+    for fx in (-.62, -.3, 0, .3, .62):  # fringe scallops
+        _ell(draw, [cx + fx * r - r * .24, cy - r * .92,
+                    cx + fx * r + r * .24, cy - r * .52], fill=hair)
+    if long_hair:
+        _poly(draw, [(cx - r * 1.02, cy - r * .55), (cx - r * .72, cy - r * .62),
+                     (cx - r * .8, cy + r * .75), (cx - r * 1.05, cy + r * .6)], fill=hair)
+        _poly(draw, [(cx + r * 1.02, cy - r * .55), (cx + r * .72, cy - r * .62),
+                     (cx + r * .8, cy + r * .75), (cx + r * 1.05, cy + r * .6)], fill=hair)
+    else:  # kaan + chhota haircut (modern aadmi)
+        for sgn in (-1, 1):
+            _ell(draw, [cx + sgn * r - r * .16, cy - r * .12,
+                        cx + sgn * r + r * .16, cy + r * .34], fill=skin, outline=_OUT, width=3)
+    # aankhein
+    for sgn in (-1, 1):
+        ex = cx + sgn * r * .38
+        _ell(draw, [ex - r * .18, cy - r * .14, ex + r * .18, cy + r * .1],
+             fill=(255, 255, 255), outline=_OUT, width=3)
+        _ell(draw, [ex - r * .07, cy - r * .08, ex + r * .07, cy + r * .07],
+             fill=(38, 28, 22))
+        _ell(draw, [ex - r * .03, cy - r * .07, ex + r * .035, cy - r * .005],
+             fill=(255, 255, 255))
+    # bhavein mood ke hisaab se
+    if mood == "worried":
+        _line(draw, [(cx - r * .58, cy - r * .34), (cx - r * .16, cy - r * .5)],
+              fill=hair, width=max(4, int(r * .11)))
+        _line(draw, [(cx + r * .58, cy - r * .34), (cx + r * .16, cy - r * .5)],
+              fill=hair, width=max(4, int(r * .11)))
+    elif mood == "stern":
+        _line(draw, [(cx - r * .58, cy - r * .52), (cx - r * .16, cy - r * .32)],
+              fill=hair, width=max(4, int(r * .12)))
+        _line(draw, [(cx + r * .58, cy - r * .52), (cx + r * .16, cy - r * .32)],
+              fill=hair, width=max(4, int(r * .12)))
+    else:
+        for sgn in (-1, 1):
+            draw.arc(_bx([cx + sgn * r * .38 - r * .24, cy - r * .52,
+                          cx + sgn * r * .38 + r * .24, cy - r * .18]),
+                     start=200, end=340, fill=hair, width=int(max(4, r * .1) * _TS))
+    # naak
+    _line(draw, [(cx + r * .04, cy + r * .08), (cx - r * .07, cy + r * .34),
+                 (cx + r * .1, cy + r * .38)], fill=_SKIN_D, width=max(3, int(r * .07)))
+    # munh / moonchh
+    if beard:
+        _ell(draw, [cx - r * .3, cy + r * .44, cx + r * .3, cy + r * .86],
+             fill=skin)  # munh ki jagah beard se saaf
+        _ell(draw, [cx - r * .36, cy + r * .44, cx - r * .02, cy + r * .58], fill=hair)
+        _ell(draw, [cx + r * .02, cy + r * .44, cx + r * .36, cy + r * .58], fill=hair)
+    if mood == "worried":
+        draw.arc(_bx([cx - r * .26, cy + r * .52, cx + r * .26, cy + r * .98]),
+                 start=205, end=335, fill=(120, 62, 48), width=int(max(4, r * .09) * _TS))
+    elif mood == "stern":
+        _line(draw, [(cx - r * .22, cy + r * .66), (cx + r * .22, cy + r * .66)],
+              fill=(120, 62, 48), width=max(4, int(r * .09)))
+    elif mood == "shout":
+        _ell(draw, [cx - r * .2, cy + r * .48, cx + r * .2, cy + r * .92],
+             fill=(110, 44, 40), outline=_OUT, width=3)
+        _rect(draw, [cx - r * .2, cy + r * .48, cx + r * .2, cy + r * .62],
+              fill=(255, 255, 255))
+    else:
+        draw.arc(_bx([cx - r * .26, cy + r * .42, cx + r * .26, cy + r * .86]),
+                 start=25, end=155, fill=(140, 72, 54), width=int(max(4, r * .09) * _TS))
+
+def _hand(draw, x, y, r=22, skin=_SKIN):
+    _ell(draw, [x - r, y - r * 1.15, x + r, y + r * 1.15],
+         fill=skin, outline=_OUT, width=3)
+
+def _robed_figure(draw, cx, base, h=560, robe=(250, 246, 236),
+                  sash=(168, 44, 52), pose="open", mood="calm", halo=True):
+    """Bara robed biblical figure — thumbnail ka hero character."""
+    u = h / 560.0
+    head_cy = base - h + 112 * u
+    head_r = 76 * u
+    if halo:
+        for rr, a in [(150, 40), (122, 62), (98, 90)]:
+            _ell(draw, [cx - rr * u, head_cy - rr * u, cx + rr * u, head_cy + rr * u],
+                 fill=(255, 205, 92, a))
+        _ell(draw, [cx - 92 * u, head_cy - 92 * u, cx + 92 * u, head_cy + 92 * u],
+             outline=(232, 176, 64, 220), width=max(3, int(7 * u)))
+    neck = head_cy + 92 * u
+    # baazu pehle (robe ke peechay se nikaltay hue)
+    sleeve = robe
+    if pose == "point_up":
+        _poly(draw, [(cx + 58 * u, neck + 26 * u), (cx + 196 * u, neck - 168 * u),
+                     (cx + 238 * u, neck - 128 * u), (cx + 96 * u, neck + 92 * u)],
+              fill=sleeve, outline=_OUT, width=4)
+        hx, hy = cx + 222 * u, neck - 158 * u
+        _line(draw, [(hx, hy), (hx + 8 * u, hy - 62 * u)], fill=_SKIN,
+              width=max(6, int(17 * u)))  # ungli upar
+        _hand(draw, hx, hy, r=24 * u)
+        _poly(draw, [(cx - 62 * u, neck + 30 * u), (cx - 178 * u, neck + 196 * u),
+                     (cx - 128 * u, neck + 238 * u), (cx - 40 * u, neck + 110 * u)],
+              fill=sleeve, outline=_OUT, width=4)
+        _hand(draw, cx - 158 * u, neck + 222 * u, r=23 * u)
+    elif pose == "pray":
+        _poly(draw, [(cx - 70 * u, neck + 30 * u), (cx - 30 * u, neck + 168 * u),
+                     (cx + 16 * u, neck + 150 * u), (cx - 18 * u, neck + 60 * u)],
+              fill=sleeve, outline=_OUT, width=4)
+        _poly(draw, [(cx + 70 * u, neck + 30 * u), (cx + 30 * u, neck + 168 * u),
+                     (cx - 16 * u, neck + 150 * u), (cx + 18 * u, neck + 60 * u)],
+              fill=sleeve, outline=_OUT, width=4)
+    else:  # open arms
+        for sgn in (-1, 1):
+            _poly(draw, [(cx + sgn * 56 * u, neck + 6 * u),
+                         (cx + sgn * 228 * u, neck + 74 * u),
+                         (cx + sgn * 248 * u, neck + 156 * u),
+                         (cx + sgn * 72 * u, neck + 124 * u)],
+                  fill=sleeve, outline=_OUT, width=4)
+            _hand(draw, cx + sgn * 246 * u, neck + 118 * u, r=24 * u)
+    # robe body (gol kandhay, kamar se phailta hua)
+    _ell(draw, [cx - 112 * u, neck - 34 * u, cx + 112 * u, neck + 76 * u],
+         fill=robe, outline=_OUT, width=5)
+    _poly(draw, [(cx - 108 * u, neck + 20 * u), (cx + 108 * u, neck + 20 * u),
+                 (cx + 140 * u, base - 190 * u), (cx + 178 * u, base),
+                 (cx - 178 * u, base), (cx - 140 * u, base - 190 * u)],
+          fill=robe, outline=_OUT, width=5)
+    # sash diagonal + folds
+    _poly(draw, [(cx - 88 * u, neck + 66 * u), (cx - 58 * u, neck + 30 * u),
+                 (cx + 92 * u, base - 196 * u), (cx + 62 * u, base - 160 * u)],
+          fill=sash, outline=_OUT, width=3)
+    for fx in (-120, -64, 84, 132):
+        _line(draw, [(cx + fx * u * .62, neck + 150 * u), (cx + fx * u, base - 14 * u)],
+              fill=(196, 178, 150, 170), width=max(3, int(6 * u)))
+    _line(draw, [(cx - 168 * u, base - 26 * u), (cx + 168 * u, base - 26 * u)],
+          fill=sash, width=max(4, int(10 * u)))
+    if pose == "pray":
+        # jurray hue haath seenay par
+        _poly(draw, [(cx - 20 * u, neck + 196 * u), (cx, neck + 92 * u),
+                     (cx + 20 * u, neck + 196 * u), (cx, neck + 222 * u)],
+              fill=_SKIN, outline=_OUT, width=3)
+        _line(draw, [(cx, neck + 96 * u), (cx, neck + 214 * u)], fill=_SKIN_D, width=3)
+    _face(draw, cx, head_cy, head_r, mood=mood, beard=True)
+
+def _worried_man(draw, cx, base, h=430, shirt=(84, 110, 160), pose="shrug"):
+    u = h / 430.0
+    head_cy = base - h + 92 * u
+    head_r = 70 * u
+    neck = head_cy + 78 * u
+    # baazu
+    if pose == "hands_head":
+        for sgn in (-1, 1):
+            _line(draw, [(cx + sgn * 66 * u, neck + 40 * u),
+                         (cx + sgn * 138 * u, neck - 40 * u),
+                         (cx + sgn * 66 * u, head_cy - 52 * u)],
+                  fill=shirt, width=max(10, int(40 * u)))
+            _hand(draw, cx + sgn * 62 * u, head_cy - 56 * u, r=21 * u)
+    elif pose == "shrug":
+        for sgn in (-1, 1):
+            _line(draw, [(cx + sgn * 70 * u, neck + 44 * u),
+                         (cx + sgn * 168 * u, neck + 116 * u)],
+                  fill=shirt, width=max(10, int(42 * u)))
+            _hand(draw, cx + sgn * 178 * u, neck + 108 * u, r=22 * u)
+    else:
+        for sgn in (-1, 1):
+            _line(draw, [(cx + sgn * 70 * u, neck + 44 * u),
+                         (cx + sgn * 126 * u, neck + 210 * u)],
+                  fill=shirt, width=max(10, int(42 * u)))
+            _hand(draw, cx + sgn * 130 * u, neck + 222 * u, r=22 * u)
+    # shirt body
+    _poly(draw, [(cx - 92 * u, neck), (cx + 92 * u, neck),
+                 (cx + 118 * u, base), (cx - 118 * u, base)],
+          fill=shirt, outline=_OUT, width=5)
+    _poly(draw, [(cx - 34 * u, neck), (cx + 34 * u, neck), (cx, neck + 58 * u)],
+          fill=_SKIN, outline=_OUT, width=3)
+    for by in (96, 150, 204):
+        _ell(draw, [cx - 7 * u, neck + by * u, cx + 7 * u, neck + (by + 14) * u],
+             fill=(240, 240, 244))
+    _face(draw, cx, head_cy, head_r, mood="worried", beard=False,
+          hair=(40, 34, 30), long_hair=False)
+    # paseena
+    for dx, dy in [(-92, -30), (96, -52), (84, 6)]:
+        x, y = cx + dx * u, head_cy + dy * u
+        _poly(draw, [(x, y - 20 * u), (x - 13 * u, y + 12 * u), (x + 13 * u, y + 12 * u)],
+              fill=(96, 178, 232), outline=(52, 120, 180), width=3)
+
+def _stick_mascot(draw, cx, base, h=210):
+    u = h / 210.0
+    ink = (52, 44, 38)
+    head_cy = base - h + 40 * u
+    _ell(draw, [cx - 38 * u, head_cy - 38 * u, cx + 38 * u, head_cy + 38 * u],
+         fill=(255, 252, 244), outline=ink, width=max(3, int(6 * u)))
+    for sgn in (-1, 1):
+        _ell(draw, [cx + sgn * 15 * u - 5 * u, head_cy - 12 * u,
+                    cx + sgn * 15 * u + 5 * u, head_cy - 2 * u], fill=ink)
+    draw.arc(_bx([cx - 16 * u, head_cy + 2 * u, cx + 16 * u, head_cy + 30 * u]),
+             start=20, end=160, fill=ink, width=int(max(3, 5 * u) * _TS))
+    neck, hip = head_cy + 42 * u, base - 74 * u
+    _line(draw, [(cx, neck), (cx, hip)], fill=ink, width=max(4, int(8 * u)))
+    _line(draw, [(cx, hip), (cx - 44 * u, base)], fill=ink, width=max(4, int(8 * u)))
+    _line(draw, [(cx, hip), (cx + 44 * u, base)], fill=ink, width=max(4, int(8 * u)))
+    # haathon mein kitaab
+    _line(draw, [(cx, neck + 16 * u), (cx - 52 * u, neck + 58 * u)],
+          fill=ink, width=max(4, int(8 * u)))
+    _line(draw, [(cx, neck + 16 * u), (cx + 52 * u, neck + 58 * u)],
+          fill=ink, width=max(4, int(8 * u)))
+    bx, by = cx, neck + 66 * u
+    _poly(draw, [(bx - 56 * u, by - 8 * u), (bx, by - 22 * u), (bx, by + 34 * u),
+                 (bx - 56 * u, by + 20 * u)], fill=(255, 250, 235),
+          outline=(146, 64, 44), width=3)
+    _poly(draw, [(bx + 56 * u, by - 8 * u), (bx, by - 22 * u), (bx, by + 34 * u),
+                 (bx + 56 * u, by + 20 * u)], fill=(255, 244, 214),
+          outline=(146, 64, 44), width=3)
+
+def _suited_figure(draw, cx, base, h=520, facing=1, suit=(30, 42, 84),
+                   tie=(196, 30, 42), hair=(226, 196, 120), skin=_SKIN,
+                   prop="point", mood="stern"):
+    """Generic suited politician (koi asal shakhs nahi), opponent ki taraf."""
+    u = h / 520.0
+    head_cy = base - h + 100 * u
+    head_r = 74 * u
+    neck = head_cy + 84 * u
+    # peechay wala baazu + prop
+    back_x = cx - facing * 150 * u
+    _line(draw, [(cx - facing * 78 * u, neck + 46 * u), (back_x, neck + 210 * u)],
+          fill=suit, width=max(12, int(52 * u)))
+    _hand(draw, back_x, neck + 222 * u, r=23 * u, skin=skin)
+    if prop == "folder":
+        fx, fy = back_x - facing * 10 * u, neck + 268 * u
+        _poly(draw, [(fx - 84 * u, fy - 58 * u), (fx - 30 * u, fy - 74 * u),
+                     (fx + 84 * u, fy - 58 * u), (fx + 84 * u, fy + 66 * u),
+                     (fx - 84 * u, fy + 66 * u)],
+              fill=(222, 188, 128), outline=_OUT, width=4)
+        fnt = _tfont(max(20, int(34 * u)))
+        tw = draw.textlength("FILES", font=fnt) / _TS
+        draw.text(((fx - tw / 2) * _TS, (fy - 20 * u) * _TS), "FILES",
+                  font=fnt, fill=(120, 84, 40))
+    elif prop == "gavel":
+        gx, gy = back_x, neck + 226 * u
+        _line(draw, [(gx, gy), (gx - facing * 96 * u, gy + 92 * u)],
+              fill=(122, 78, 44), width=max(7, int(20 * u)))
+        _rrect(draw, [gx - 62 * u, gy - 34 * u, gx + 62 * u, gy + 30 * u],
+               radius=16, fill=(150, 98, 56), outline=_OUT, width=4)
+        _rect(draw, [gx - 16 * u, gy - 34 * u, gx + 16 * u, gy + 30 * u],
+              fill=(196, 150, 92))
+    # suit body
+    _poly(draw, [(cx - 118 * u, neck), (cx + 118 * u, neck),
+                 (cx + 148 * u, base), (cx - 148 * u, base)],
+          fill=suit, outline=(18, 20, 34), width=5)
+    _poly(draw, [(cx - 52 * u, neck), (cx + 52 * u, neck), (cx, neck + 150 * u)],
+          fill=(250, 250, 252), outline=(18, 20, 34), width=3)
+    _poly(draw, [(cx - 118 * u, neck), (cx - 52 * u, neck), (cx - 6 * u, neck + 150 * u),
+                 (cx - 66 * u, neck + 196 * u)], fill=tuple(max(0, c - 14) for c in suit))
+    _poly(draw, [(cx + 118 * u, neck), (cx + 52 * u, neck), (cx + 6 * u, neck + 150 * u),
+                 (cx + 66 * u, neck + 196 * u)], fill=tuple(max(0, c - 14) for c in suit))
+    # tie
+    _poly(draw, [(cx - 17 * u, neck + 6 * u), (cx + 17 * u, neck + 6 * u),
+                 (cx + 11 * u, neck + 44 * u), (cx - 11 * u, neck + 44 * u)],
+          fill=tie, outline=_OUT, width=3)
+    _poly(draw, [(cx - 13 * u, neck + 44 * u), (cx + 13 * u, neck + 44 * u),
+                 (cx + 20 * u, neck + 168 * u), (cx, neck + 204 * u),
+                 (cx - 20 * u, neck + 168 * u)], fill=tie, outline=_OUT, width=3)
+    _rect(draw, [cx + facing * 74 * u - 22 * u, neck + 118 * u,
+                 cx + facing * 74 * u + 22 * u, neck + 136 * u],
+          fill=(255, 255, 255))  # pocket square
+    # aagay wala pointing baazu (opponent ki taraf)
+    shx, shy = cx + facing * 96 * u, neck + 52 * u
+    hx, hy = cx + facing * 226 * u, neck + 2 * u
+    _line(draw, [(shx, shy), (hx, hy)], fill=suit, width=max(12, int(54 * u)))
+    _ell(draw, [hx - 20 * u, hy - 20 * u, hx + 20 * u, hy + 20 * u],
+         fill=(255, 255, 255))  # cuff
+    _hand(draw, hx + facing * 26 * u, hy, r=24 * u, skin=skin)
+    _poly(draw, [(hx + facing * 34 * u, hy - 13 * u),
+                 (hx + facing * 92 * u, hy - 10 * u),
+                 (hx + facing * 92 * u, hy + 4 * u),
+                 (hx + facing * 34 * u, hy + 13 * u)],
+          fill=skin, outline=_OUT, width=3)  # ungli opponent ki taraf
+    if prop == "folder":
+        fx, fy = back_x - facing * 6 * u, neck + 272 * u
+        _poly(draw, [(fx - 80 * u, fy - 56 * u), (fx - 28 * u, fy - 72 * u),
+                     (fx + 80 * u, fy - 56 * u), (fx + 80 * u, fy + 64 * u),
+                     (fx - 80 * u, fy + 64 * u)],
+              fill=(222, 188, 128), outline=_OUT, width=4)
+        fnt = _tfont(max(20, int(34 * u)))
+        tw = draw.textlength("FILES", font=fnt) / _TS
+        draw.text(((fx - tw / 2) * _TS, (fy - 20 * u) * _TS), "FILES",
+                  font=fnt, fill=(120, 84, 40))
+    elif prop == "gavel":
+        gx, gy = back_x, neck + 230 * u
+        _line(draw, [(gx, gy), (gx - facing * 92 * u, gy + 88 * u)],
+              fill=(122, 78, 44), width=max(7, int(20 * u)))
+        _rrect(draw, [gx - 60 * u, gy - 34 * u, gx + 60 * u, gy + 30 * u],
+               radius=16, fill=(150, 98, 56), outline=_OUT, width=4)
+        _rect(draw, [gx - 15 * u, gy - 34 * u, gx + 15 * u, gy + 30 * u],
+              fill=(196, 150, 92))
+    # chehra (3/4, naak facing side par)
+    _poly(draw, [(cx + facing * head_r * .82, head_cy - 6 * u),
+                 (cx + facing * (head_r + 26 * u), head_cy + 16 * u),
+                 (cx + facing * head_r * .8, head_cy + 30 * u)],
+          fill=skin, outline=_OUT, width=3)
+    _face(draw, cx, head_cy, head_r, mood=mood, beard=False, hair=hair, skin=skin, long_hair=False)
+    # hair sweep facing side
+    _poly(draw, [(cx - head_r, head_cy - head_r * .62),
+                 (cx + facing * head_r * 1.06, head_cy - head_r * .86),
+                 (cx + facing * head_r * .7, head_cy - head_r * 1.18),
+                 (cx - head_r * .4, head_cy - head_r * 1.24)],
+          fill=hair)
+
+def _capitol(draw, cx, base, w=620, tone=(238, 240, 248), shade=(178, 188, 214)):
+    u = w / 620.0
+    # wings
+    for sgn in (-1, 1):
+        x0 = cx + sgn * 120 * u
+        x1 = cx + sgn * 310 * u
+        _rect(draw, [min(x0, x1), base - 150 * u, max(x0, x1), base], fill=tone)
+        _rect(draw, [min(x0, x1), base - 168 * u, max(x0, x1), base - 148 * u],
+              fill=shade)
+        for i in range(4):
+            wx = cx + sgn * (150 + i * 44) * u
+            _rect(draw, [wx - 11 * u, base - 122 * u, wx + 11 * u, base - 52 * u],
+                  fill=shade)
+    # centre + columns
+    _rect(draw, [cx - 150 * u, base - 210 * u, cx + 150 * u, base], fill=tone)
+    for i in range(-3, 4):
+        x = cx + i * 40 * u
+        _rect(draw, [x - 12 * u, base - 196 * u, x + 12 * u, base - 26 * u],
+              fill=(252, 252, 254), outline=shade, width=2)
+    _poly(draw, [(cx - 176 * u, base - 210 * u), (cx, base - 272 * u),
+                 (cx + 176 * u, base - 210 * u)], fill=tone, outline=shade, width=3)
+    # dome
+    draw.pieslice(_bx([cx - 104 * u, base - 392 * u, cx + 104 * u, base - 196 * u]),
+                  start=180, end=360, fill=tone, outline=shade, width=int(3 * _TS))
+    for i in range(-2, 3):
+        _line(draw, [(cx + i * 38 * u, base - 252 * u),
+                     (cx + i * 20 * u, base - 356 * u)], fill=shade, width=3)
+    _rect(draw, [cx - 26 * u, base - 420 * u, cx + 26 * u, base - 382 * u], fill=tone)
+    _line(draw, [(cx, base - 420 * u), (cx, base - 486 * u)], fill=shade, width=4)
+    # flag
+    fx = cx
+    for i in range(5):
+        _rect(draw, [fx, base - 486 * u + i * 9 * u, fx + 74 * u,
+                     base - 477 * u + i * 9 * u],
+              fill=(196, 30, 42) if i % 2 == 0 else (255, 255, 255))
+    _rect(draw, [fx, base - 486 * u, fx + 32 * u, base - 462 * u], fill=(24, 42, 92))
+    _rect(draw, [cx - 330 * u, base, cx + 330 * u, base + 22 * u], fill=shade)
+
+def _big_arrow(draw, x0, y0, x1, y1, color=(196, 30, 42), width=34):
+    ang = math.atan2(y1 - y0, x1 - x0)
+    _line(draw, [(x0, y0), (x1, y1)], fill=color, width=width)
+    for da in (2.65, -2.65):
+        _poly(draw, [(x1 + 58 * math.cos(ang), y1 + 58 * math.sin(ang)),
+                     (x1 + 74 * math.cos(ang + da), y1 + 74 * math.sin(ang + da)),
+                     (x1 - 30 * math.cos(ang), y1 - 30 * math.sin(ang))], fill=color)
+
+def _stamp(img, cx, cy, text, color=(196, 30, 42), angle=12, size=54):
+    layer = Image.new("RGBA", (560 * _TS, 170 * _TS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    fnt = _tfont(size)
+    tw = d.textlength(text, font=fnt)
+    bw, bh = tw + 90 * _TS, 118 * _TS
+    x0, y0 = (560 * _TS - bw) / 2, (170 * _TS - bh) / 2
+    d.rounded_rectangle([x0, y0, x0 + bw, y0 + bh], radius=18 * _TS,
+                        outline=color + (235,), width=9 * _TS)
+    d.text(((560 * _TS - tw) / 2, y0 + 20 * _TS), text, font=fnt,
+           fill=color + (235,))
+    layer = layer.rotate(angle, expand=True, resample=Image.BICUBIC)
+    img.paste(layer, (int(cx * _TS - layer.width / 2),
+                      int(cy * _TS - layer.height / 2)), layer)
+
+# ---------------------------------------------------------- backgrounds
+def _thumb_bg_bible(variant=0):
+    img = _parchment(1280 * _TS, 720 * _TS)
+    draw = ImageDraw.Draw(img, "RGBA")
+    # suraj ki roshni ek corner se + zameen ki pahariyan neechay
+    sx = 1080 if variant != 1 else 200
+    for rr, a in [(420, 34), (300, 48), (200, 66)]:
+        _ell(draw, [sx - rr, 40 - rr, sx + rr, 40 + rr], fill=(255, 205, 100, a))
+    _poly(draw, [(0, 720), (0, 636), (330, 566), (640, 648), (980, 580),
+                 (1280, 640), (1280, 720)], fill=(150, 128, 84, 90))
+    _poly(draw, [(0, 720), (0, 676), (420, 616), (860, 684), (1280, 632),
+                 (1280, 720)], fill=(122, 102, 66, 110))
+    rng = random.Random(42 + variant)
+    for _ in range(900):  # parchment speckles
+        x, y = rng.randrange(1280), rng.randrange(720)
+        r = rng.choice([1, 2, 2, 3])
+        _ell(draw, [x - r, y - r, x + r, y + r], fill=(150, 118, 70, 60))
+    return img
+
+def _thumb_bg_room(variant=0):
+    img = Image.new("RGB", (1280 * _TS, 720 * _TS), (240, 230, 208))
+    draw = ImageDraw.Draw(img, "RGBA")
+    for y in range(720):
+        f = y / 720
+        c = (int(244 - 26 * f), int(234 - 30 * f), int(210 - 34 * f))
+        draw.line([(0, y * _TS), (1280 * _TS, y * _TS)], fill=c, width=_TS)
+    # farsh
+    _poly(draw, [(0, 720), (0, 596), (1280, 596), (1280, 720)],
+          fill=(206, 182, 140, 255))
+    _line(draw, [(0, 596), (1280, 596)], fill=(170, 144, 104), width=6)
+    for x in range(-200, 1500, 190):
+        _line(draw, [(x, 720), (x + 130, 596)], fill=(188, 162, 120, 160), width=4)
+    return img
+
+def _thumb_bg_politics(variant=0):
+    img = Image.new("RGB", (1280 * _TS, 720 * _TS), (18, 34, 88))
+    draw = ImageDraw.Draw(img, "RGBA")
+    for y in range(720):
+        f = y / 720
+        c = (int(24 + 30 * f), int(44 + 18 * f), int(108 - 34 * f))
+        draw.line([(0, y * _TS), (1280 * _TS, y * _TS)], fill=c, width=_TS)
+    # laal diagonal rays peechay
+    for i in range(7):
+        x = -160 + i * 230
+        _poly(draw, [(x, 720), (x + 120, 720), (x + 460, 150), (x + 340, 150)],
+              fill=(196, 30, 42, 52))
+    rng = random.Random(7 + variant)
+    for _ in range(130):  # sitaaray
+        x, y = rng.randrange(1280), rng.randrange(430)
+        r = rng.choice([2, 3, 3, 4])
+        _ell(draw, [x - r, y - r, x + r, y + r], fill=(255, 255, 255, 150))
+    _capitol(draw, 640, 688, w=600,
+             tone=(226, 232, 246, 235), shade=(150, 164, 200, 235))
+    _rect(draw, [0, 690, 1280, 720], fill=(10, 18, 52, 255))
+    return img
+
+def _ref_panel(img, ref_image, box, radius=28):
+    """Reference image character/background panel ke tor par."""
+    x0, y0, x1, y1 = box
+    panel = cover_crop(Image.open(ref_image), (x1 - x0) * _TS, (y1 - y0) * _TS)
+    mask = Image.new("L", panel.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, panel.width, panel.height], radius=radius * _TS, fill=255)
+    img.paste(panel, (x0 * _TS, y0 * _TS), mask)
+    ImageDraw.Draw(img, "RGBA").rounded_rectangle(
+        _bx(box), radius=radius * _TS, outline=(255, 255, 255, 235),
+        width=6 * _TS)
+
+# ---------------------------------------------------------- text blocks
+def _balance_lines(words, max_lines=3):
+    if len(words) <= 2:
+        return [" ".join(words)]
+    n = min(max_lines, 2 if len(words) <= 4 else 3)
+    per = math.ceil(len(words) / n)
+    return [" ".join(words[i:i + per]) for i in range(0, len(words), per)]
+
+def _thumb_text(draw, text, x, y, max_w, max_h, base=(26, 22, 18),
+                keyword_color=(196, 30, 42), keyword=None, align="left",
+                stroke=(255, 250, 236), start=168):
+    """HUGE condensed caps, 3-5 alfaaz, ek keyword accent rang mein."""
+    words = text.upper().split()
     if not words:
-        return
-    keyword = max(words, key=len)
-    cx = x
-    for w in words:
-        col = keyword_color if w == keyword else base
-        kw = {"stroke_width": 5, "stroke_fill": stroke} if stroke else {}
-        draw.text((cx, y), w, font=fnt, fill=col, **kw)
-        cx += draw.textlength(w + " ", font=fnt)
+        return y
+    if keyword is None:
+        cands = [w for w in words if w.strip("!?") in _THUMB_POWER] or words
+        keyword = max(cands, key=lambda w: _THUMB_POWER.get(w.strip("!?"), 0)
+                      + len(w) / 4)
+    size = start
+    while size > 56:
+        fnt = _tfont(size)
+        lines = _balance_lines(words)
+        widths = [draw.textlength(l, font=fnt) / _TS for l in lines]
+        if max(widths) <= max_w and len(lines) * size * 1.04 <= max_h:
+            break
+        size -= 8
+    fnt = _tfont(size)
+    lines = _balance_lines(words)
+    used_keyword = False
+    cy = y
+    for line in lines:
+        lw = draw.textlength(line, font=fnt) / _TS
+        cx = x if align == "left" else x + (max_w - lw) / 2
+        for w in line.split():
+            is_kw = (w == keyword and not used_keyword)
+            used_keyword = used_keyword or is_kw
+            col = keyword_color if is_kw else base
+            kw = {"stroke_width": 7 * _TS, "stroke_fill": stroke} if stroke else {}
+            draw.text((cx * _TS, cy * _TS), w, font=fnt, fill=col, **kw)
+            cx += draw.textlength(w + " ", font=fnt) / _TS
+        cy += size * 1.04
+    return cy
 
-def _thumb_badge(draw, W, H, channel, bg, fg=(255, 255, 255)):
-    badge = (channel or BRAND)[:34]
-    bw = draw.textlength(badge, font=font_style(36, "sans")) + 44
-    draw.rounded_rectangle([44, H - 86, 44 + bw, H - 30], radius=14, fill=bg + (255,))
-    draw.text((66, H - 76), badge, font=font_style(36, "sans"), fill=fg)
+def _red_box(draw, phrase, x, y, max_w=760):
+    if not phrase:
+        return y
+    size = 84
+    while size > 44:
+        fnt = _tfont(size)
+        if draw.textlength(phrase, font=fnt) / _TS + 64 <= max_w:
+            break
+        size -= 6
+    fnt = _tfont(size)
+    tw = draw.textlength(phrase, font=fnt) / _TS
+    _rect(draw, [x, y, x + tw + 64, y + size * 1.28], fill=(196, 30, 42, 255))
+    draw.text(((x + 32) * _TS, (y + size * .1) * _TS), phrase, font=fnt,
+              fill=(255, 255, 255))
+    return y + size * 1.28
 
-def _preset_thumbnails(topic, channel, ref_image, out_dir, preset, watermark=None):
-    """Har preset ke 3 thumbnail variants (1280x720). Style recreate hai,
+# ---------------------------------------------------------- preset thumbnails
+def _preset_thumbnails(topic, channel, ref_image, out_dir, preset,
+                       watermark=None, thumb_text=""):
+    """Har preset ke 3 thumbnail variants (1280x720) — reference formula:
+    3-5 alfaaz HUGE text, bare characters, ek accent. Style recreate hai,
     kisi channel ki artwork/text copy nahi."""
-    W, H = 1280, 720
+    hooks = _thumb_hooks(topic, preset, thumb_text)
     paths = []
-    words = topic.split()
-    short = " ".join(words[:6])
-    navy, red, ink = (24, 42, 92), (196, 30, 42), (30, 26, 22)
     for i in range(3):
+        hook = hooks[i]
         if preset == "bible":
-            img = _parchment(W, H)
-            panel = _illustrated_panel(520, 560, variant=i, ref_image=ref_image)
-            _paste_rounded(img, panel, (700, 70, 1220, 630), radius=34)
+            img = _thumb_bg_bible(i)
             draw = ImageDraw.Draw(img, "RGBA")
-            text = " ".join(words[:6 - i])  # har variant mein alfaaz kam, design alag
-            fnt, lines = _caps_lines(draw, text, 620, 430, start=112)
-            keyword = max(text.upper().split(), key=len) if text.split() else ""
-            y = 84
-            for line in lines[:4]:
-                cx = 52
-                for w in line.split():
-                    draw.text((cx, y), w, font=fnt, fill=red if w == keyword else ink)
-                    cx += draw.textlength(w + " ", font=fnt)
-                y += int(fnt.size * 1.12)
-            draw.rectangle([52, y + 14, 252, y + 26], fill=red + (255,))
-            draw.text((52, y + 44), "BIBLICAL WISDOM", font=font_style(38, "condensed"), fill=navy)
-            _thumb_badge(draw, W, H, channel, navy)
+            if i == 0:
+                if ref_image:
+                    _ref_panel(img, ref_image, (756, 150, 1244, 700))
+                    draw = ImageDraw.Draw(img, "RGBA")
+                    _robed_figure(draw, 880, 720, h=470, pose="open")
+                else:
+                    _robed_figure(draw, 1004, 720, h=592, pose="open")
+                    _worried_man(draw, 226, 720, h=368, pose="shrug")
+                _thumb_text(draw, hook["main"], 44, 26, 790, 350, start=186)
+            elif i == 1:
+                if ref_image:
+                    _ref_panel(img, ref_image, (36, 150, 524, 700))
+                    draw = ImageDraw.Draw(img, "RGBA")
+                    _robed_figure(draw, 400, 720, h=470, pose="pray")
+                else:
+                    _robed_figure(draw, 282, 720, h=592, pose="pray")
+                _thumb_text(draw, hook["main"], 520, 26, 720, 350, start=186)
+                _big_arrow(draw, 560, 470, 430, 400)
+            else:
+                # split before/after: pareshan aadmi | roshni wala robed figure
+                _rect(draw, [0, 0, 640, 720], fill=(70, 62, 84, 120))
+                _worried_man(draw, 300, 720, h=440, pose="hands_head")
+                if ref_image:
+                    _ref_panel(img, ref_image, (820, 210, 1244, 700))
+                    draw = ImageDraw.Draw(img, "RGBA")
+                _robed_figure(draw, 1004, 720, h=530, pose="point_up")
+                _thumb_text(draw, hook["main"], 40, 24, 1200, 250, align="center")
         elif preset == "warning":
-            img = _parchment(W, H, base=(238, 228, 205), edge=(205, 188, 152))
+            img = _thumb_bg_room(i)
             draw = ImageDraw.Draw(img, "RGBA")
-            never = "NEVER " if i == 1 else ""
-            text = (never + " ".join(words[:5])).strip()
-            fnt, lines = _caps_lines(draw, text, 760, 330, start=108)
-            y = 56
-            for line in lines[:3]:
-                draw.text((52, y), line, font=fnt, fill=ink)
-                y += int(fnt.size * 1.12)
-            # key phrase white-on-red box
-            phrase = " ".join(words[-3:]).upper() or "BE CAREFUL"
-            pf = font_style(56, "condensed")
-            pw = min(draw.textlength(phrase, font=pf) + 56, 820)
-            draw.rectangle([52, y + 18, 52 + pw, y + 112], fill=red + (255,))
-            draw.text((80, y + 34), phrase[:30], font=pf, fill=(255, 255, 255))
-            # sketch figure + big red arrow
-            _stick_figure(draw, 1040, 430, s=0.92, pose=["sad", "warn", "point"][i], color=ink)
-            ax0, ay0, ax1, ay1 = 760, 560, 940, 470
-            draw.line([(ax0, ay0), (ax1, ay1)], fill=red, width=26)
-            draw.polygon([(ax1 + 66, ay1 - 34), (ax1 - 34, ay1 - 52), (ax1 - 8, ay1 + 56)],
-                         fill=red + (255,))
-            _thumb_badge(draw, W, H, channel, red)
+            if i == 0:
+                if ref_image:
+                    _ref_panel(img, ref_image, (852, 120, 1244, 560))
+                    draw = ImageDraw.Draw(img, "RGBA")
+                _robed_figure(draw, 1052, 720, h=600, robe=(178, 34, 44),
+                              sash=(250, 244, 230), pose="point_up", mood="stern")
+                _worried_man(draw, 668, 720, h=384, pose="shrug")
+                _stick_mascot(draw, 150, 712, h=200)
+                y = _thumb_text(draw, hook["main"], 44, 30, 800, 300)
+                _red_box(draw, hook["accent"], 44, y + 18, max_w=700)
+                _big_arrow(draw, 430, 520, 560, 470)
+            elif i == 1:
+                _robed_figure(draw, 1086, 720, h=640, robe=(178, 34, 44),
+                              sash=(250, 244, 230), pose="point_up", mood="stern")
+                _worried_man(draw, 728, 720, h=420, pose="hands_head")
+                _stick_mascot(draw, 130, 712, h=190)
+                y = _thumb_text(draw, hook["main"], 44, 30, 820, 300,
+                                keyword="NEVER")
+                _red_box(draw, hook["accent"], 44, y + 18, max_w=800)
+                _big_arrow(draw, 430, 560, 590, 500)
+            else:
+                if ref_image:
+                    _ref_panel(img, ref_image, (36, 250, 428, 700))
+                    draw = ImageDraw.Draw(img, "RGBA")
+                _worried_man(draw, 330, 720, h=460, pose="shrug")
+                _robed_figure(draw, 1020, 720, h=600, robe=(178, 34, 44),
+                              sash=(250, 244, 230), pose="open", mood="stern")
+                _stick_mascot(draw, 640, 712, h=210)
+                y = _thumb_text(draw, hook["main"], 44, 24, 1192, 250,
+                                align="center")
+                # red box centre mein
+                phrase = hook["accent"]
+                if phrase:
+                    fnt = _tfont(72)
+                    tw = draw.textlength(phrase, font=fnt) / _TS
+                    _red_box(draw, phrase, (1280 - tw - 64) / 2, y + 14,
+                             max_w=900)
+                _big_arrow(draw, 520, 470, 420, 430)
         else:  # politics
-            img = Image.new("RGB", (W, H), (16, 34, 84))
+            img = _thumb_bg_politics(i)
             draw = ImageDraw.Draw(img, "RGBA")
-            draw.polygon([(640, 0), (W, 0), (W, H), (880, H)], fill=(150, 22, 34, 255))
+            # upar cream banner: kaala + laal HUGE text (tabloid style)
+            _rect(draw, [0, 0, 1280, 208], fill=(250, 246, 236, 255))
+            _rect(draw, [0, 208, 1280, 224], fill=(196, 30, 42, 255))
+            big = hook["big"] or "VOTE?!"
+            if i == 1:
+                # number banner mein sab se bara, alfaaz neechay stamp style
+                _thumb_text(draw, big, 40, 8, 760, 196, base=(196, 30, 42),
+                            keyword_color=(20, 20, 24), stroke=None, start=190)
+                _thumb_text(draw, hook["main"], 800, 22, 440, 180,
+                            base=(20, 20, 24), keyword_color=(196, 30, 42),
+                            stroke=None, start=104)
+            else:
+                _thumb_text(draw, hook["main"], 40, 10, 820, 196,
+                            base=(20, 20, 24), keyword_color=(196, 30, 42),
+                            stroke=None, start=150)
+                # number laal badge mein right par
+                nf = _tfont(128)
+                while draw.textlength(big, font=nf) / _TS > 330 and nf.size > 60 * _TS:
+                    nf = _tfont(int(nf.size / _TS) - 10)
+                tw = draw.textlength(big, font=nf) / _TS
+                _rrect(draw, [1280 - tw - 110, 26, 1244, 182], radius=22,
+                       fill=(196, 30, 42, 255))
+                draw.text(((1280 - tw - 76) * _TS, 34 * _TS), big, font=nf,
+                          fill=(255, 255, 255))
             if ref_image:
-                panel = darken(cover_crop(Image.open(ref_image), 560, 720), 36)
-                img.paste(panel, (720, 0))
+                _ref_panel(img, ref_image, (486, 300, 794, 640))
                 draw = ImageDraw.Draw(img, "RGBA")
-                draw.polygon([(640, 0), (760, 0), (980, H), (880, H)], fill=(150, 22, 34, 200))
-            numbers = _topic_numbers(topic)
-            big = numbers[0].strip() if numbers else "VOTE?!"
-            text = " ".join([w for w in words if not re.fullmatch(r"[\d,\.\-–—$BMK]+", w)][:4]) or short
-            fnt, lines = _caps_lines(draw, text, 700, 320, start=104)
-            y = 52
-            for line in lines[:3]:
-                _draw_keyword_line(draw, 48, y, line, fnt, (255, 255, 255), (255, 214, 64),
-                                   stroke=(0, 0, 0))
-                y += int(fnt.size * 1.12)
-            # big number
-            nf, nlines = _fit_font(draw, big, 640, 210, "condensed", 190, min_size=84)
-            draw.text((48, y + 26), nlines[0] if nlines else big, font=nf,
-                      fill=(255, 214, 64), stroke_width=6, stroke_fill=(0, 0, 0))
-            # red stamp / X element
-            sx, sy = 1010, 150
-            draw.ellipse([sx - 118, sy - 118, sx + 118, sy + 118], outline=(255, 255, 255), width=10)
-            draw.line([(sx - 76, sy - 76), (sx + 76, sy + 76)], fill=(255, 255, 255), width=22)
-            draw.line([(sx + 76, sy - 76), (sx - 76, sy + 76)], fill=(255, 255, 255), width=22)
-            stamp = ["BREAKING", "BLOCKED?", "JUST IN"][i]
-            sf, _sl = _fit_font(draw, stamp, 280, 70, "condensed", 54, min_size=34)
-            draw.rectangle([W - 360, H - 150, W - 44, H - 64], outline=(255, 255, 255), width=6)
-            draw.text((W - 360 + (316 - draw.textlength(stamp, font=sf)) / 2, H - 134),
-                      stamp, font=sf, fill=(255, 255, 255))
-            _thumb_badge(draw, W, H, channel, red)
+            # do suited figures aamne saamne
+            _suited_figure(draw, 252, 720, h=478, facing=1,
+                           suit=(30, 42, 84), tie=(196, 30, 42),
+                           hair=(226, 196, 120), prop="point", mood="stern")
+            _suited_figure(draw, 1028, 720, h=478, facing=-1,
+                           suit=(52, 54, 64), tie=(36, 84, 180),
+                           hair=(150, 150, 156), skin=_SKIN_D,
+                           prop=["folder", "gavel", "folder"][i], mood="shout")
+            if i == 0:
+                # torn document beech mein + laal X
+                _poly(draw, [(560, 470), (720, 446), (736, 560), (700, 636),
+                             (640, 592), (576, 640), (548, 548)],
+                      fill=(252, 250, 242), outline=_OUT, width=4)
+                for ly in (496, 528, 560):
+                    _line(draw, [(584, ly), (700, ly - 12)], fill=(150, 150, 160),
+                          width=6)
+                _line(draw, [(596, 478), (692, 596)], fill=(196, 30, 42), width=22)
+                _line(draw, [(692, 478), (596, 596)], fill=(196, 30, 42), width=22)
+            elif i == 2:
+                _stamp(img, 640, 560, hook["accent"] or "JUST IN", angle=10)
+                draw = ImageDraw.Draw(img, "RGBA")
         if watermark and Path(watermark).exists():
             try:
-                av = Image.open(watermark).convert("RGBA").resize((132, 132), Image.LANCZOS)
-                mask = Image.new("L", (132, 132), 0)
-                ImageDraw.Draw(mask).ellipse([0, 0, 132, 132], fill=255)
-                img.paste(av, (W - 162, H - 162), mask)
+                av = Image.open(watermark).convert("RGBA").resize(
+                    (132 * _TS, 132 * _TS), Image.LANCZOS)
+                mask = Image.new("L", av.size, 0)
+                ImageDraw.Draw(mask).ellipse([0, 0, av.width, av.height], fill=255)
+                img.paste(av, ((1280 - 162) * _TS, (720 - 162) * _TS), mask)
                 ImageDraw.Draw(img, "RGBA").ellipse(
-                    [W - 162, H - 162, W - 30, H - 30], outline=(255, 255, 255, 230), width=5)
+                    _bx([1280 - 162, 720 - 162, 1280 - 30, 720 - 30]),
+                    outline=(255, 255, 255, 230), width=5 * _TS)
             except Exception:
                 pass
+        img = img.resize((1280, 720), Image.LANCZOS)
         path = out_dir / f"thumbnail-{i + 1}.jpg"
-        img.save(path, quality=90)
+        img.save(path, quality=92)
         paths.append(path)
     return paths
 
-
-def make_thumbnails(topic, channel, color, ref_image, out_dir, watermark=None, preset="general"):
+def make_thumbnails(topic, channel, color, ref_image, out_dir, watermark=None, preset="general", thumb_text=""):
     """Three 1280x720 thumbnail variants (preset style ke hisaab se)."""
     if preset != "general":
-        return _preset_thumbnails(topic, channel, ref_image, out_dir, preset, watermark)
+        return _preset_thumbnails(topic, channel, ref_image, out_dir, preset, watermark, thumb_text)
     W, H = 1280, 720
     variants = [
         (color, "left"),
@@ -1108,8 +1806,7 @@ def make_thumbnails(topic, channel, color, ref_image, out_dir, watermark=None, p
         ((245, 158, 11), "bottom"),
     ]
     paths = []
-    words = topic.upper().split()
-    big_text = " ".join(words[:7]) + ("…" if len(words) > 7 else "")
+    big_text = _thumb_hooks(topic, "general", thumb_text)[0]["main"]
     for i, (col, layout) in enumerate(variants):
         if ref_image:
             img = darken(cover_crop(Image.open(ref_image), W, H), 70 + i * 25)
@@ -1117,7 +1814,7 @@ def make_thumbnails(topic, channel, color, ref_image, out_dir, watermark=None, p
             img = gradient_image(W, H, col, variant=i)
         draw = ImageDraw.Draw(img, "RGBA")
         draw.rectangle([0, 0, W, 18], fill=col + (255,))
-        fnt = font(96 if len(big_text) <= 42 else 76)
+        fnt = font_style(118 if len(big_text) <= 30 else 96, "condensed")
         lines = wrap(draw, big_text, fnt, W - 140)[:4]
         line_h = int(fnt.size * 1.12)
         if layout == "center":
@@ -1377,7 +2074,8 @@ def generate(config, log=print):
     config keys: topic, niche, preset(general/bible/warning/politics),
     language(en/es/de), voice(male/female),
     minutes, script(optional), channel, color(hex), burn_captions(bool),
-    use_nvenc(bool), ref_images(list of paths), demo(bool)
+    use_nvenc(bool), ref_images(list of paths), demo(bool),
+    thumb_text(optional 3-5 words thumbnail hook)
     Returns dict with output paths.
     """
     load_env()
@@ -1487,9 +2185,11 @@ def generate(config, log=print):
     shutil.copyfile(srt_path, work_dir / "captions.srt")
     watermark = (BASE_DIR / "assets" / "avatar.png") \
         if config.get("avatar_watermark") else None
+    thumb_text = " ".join(str(config.get("thumb_text") or "").split())[:60]
     thumbs = make_thumbnails(topic, channel, color,
                              ref_images[0] if ref_images else None, out_dir,
-                             watermark=watermark, preset=preset)
+                             watermark=watermark, preset=preset,
+                             thumb_text=thumb_text)
     extras = write_preset_extras(out_dir, preset, topic, channel, scenes, durations)
     if extras:
         log("Preset extra files tayyar: " + ", ".join(Path(v).name for v in extras.values()))
