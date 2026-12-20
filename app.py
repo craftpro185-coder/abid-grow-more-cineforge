@@ -205,9 +205,13 @@ def start_job(kind, payload):
                 JOBS[job_id]["result"] = cineforge.generate(payload, log)
             JOBS[job_id]["status"] = "done"
         except Exception as exc:
+            # Screen par raw Python error kabhi nahi; detail job.log mein
+            # cineforge.generate pehle hi likh deta hai.
+            friendly = str(exc) if isinstance(exc, (ValueError, RuntimeError)) \
+                else cineforge.FRIENDLY_ERROR_MSG
             JOBS[job_id]["status"] = "error"
-            JOBS[job_id]["error"] = str(exc)
-            log(f"ERROR: {exc}")
+            JOBS[job_id]["error"] = friendly
+            log(f"ERROR: {friendly}")
 
     threading.Thread(target=worker, daemon=True).start()
     return job_id
@@ -393,7 +397,7 @@ __FFMPEG_WARNING__
 <label class="check"><input type="checkbox" id="watermark"> Thumbnail par mera avatar/logo watermark lagayein</label>
 <label class="check"><input type="checkbox" id="nvenc"> Nvidia GPU render (NVENC) — fail ho to CPU par auto-switch</label>
 <div><label>Scene pictures kahan se aayein?</label><select id="picture_source">
-<option value="auto" selected>Auto — Pexels (key ho to) phir AI picture, phir illustrated panel</option>
+<option value="auto" selected>Auto — asal free photos (Wikimedia/Openverse), phir AI picture, phir illustrated panel</option>
 <option value="ai">AI pictures (free, bina key — thoda waqt lagega)</option>
 <option value="pexels">Pexels stock photos (free key chahiye)</option>
 <option value="panels">Sirf illustrated panels (sab se tez, offline)</option>
@@ -403,7 +407,7 @@ __FFMPEG_WARNING__
 </div>
 
 <details class="card"><summary>Settings — Free API Keys (optional)</summary><div class="inner">
-<p><small>Tool bina key ke bhi poora chalta hai. AI brain (script samajhna + scene plan + title se poori script) ke liye <b>Gemini free key</b> sab se behtar hai. Asal stock pictures ke liye <b>Pexels free key</b> lagayein. Bina key ke bhi tool chalta hai — AI pictures free banti hain aur rule engine script samajhta hai. Apni <b>free</b> key yahan ek dafa paste kar dein — key sirf aap ke laptop ki <b>.env</b> file mein save hogi, kahin bheji nahi jati, aur dobara screen par show bhi nahi hoti.<br>
+<p><small>Tool bina key ke bhi poora chalta hai. AI brain (script samajhna + scene plan + title se poori script) ke liye <b>Gemini free key</b> sab se behtar hai. Asal stock pictures ke liye <b>Pexels free key</b> lagayein. Bina key ke bhi asal photos free sources (Wikimedia/Openverse) se aati hain aur rule engine script samajhta hai. Apni <b>free</b> key yahan ek dafa paste kar dein — key sirf aap ke laptop ki <b>.env</b> file mein save hogi, kahin bheji nahi jati, aur dobara screen par show bhi nahi hoti.<br>
 Free key yahan se milegi: <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#c4b5fd">Google Gemini</a> ·
 <a href="https://console.groq.com/keys" target="_blank" style="color:#c4b5fd">Groq</a> ·
 <a href="https://www.pexels.com/api/" target="_blank" style="color:#c4b5fd">Pexels (stock photos)</a></small></p>

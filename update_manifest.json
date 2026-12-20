@@ -1,18 +1,18 @@
 {
   "app": "Abid Grow More CineForge",
-  "version": "3.0.0",
-  "notes": "v3.0.0 UNIVERSAL: har qisam ki video — Auto style script se khud samjhta hai (News/Politics, Bible/Faith, Warning, Documentary/History, Finance, Health, Story, General). AI brain: free Gemini key ho to script samajh kar scene plan, sirf title se poori script. Har scene ki asal picture: Pexels free key, phir free AI picture, phir illustrated panels. Animated infographics, motion graphics, SFX, VFX, smooth transitions, intro/outro avatar sting, subscribe end card, background music option. Naya professional design, animated working avatar, fazool buttons khatam. Purane bugs fix: jumla kabhi beech mein nahi toot-ta, intro pehle, saal kabhi vote chart nahi banta, placeholder text video mein nahi aata. Aap ki videos, API keys aur avatar mehfooz rahenge.",
+  "version": "3.0.1",
+  "notes": "v3.0.1 BUG FIX: video 5% par rukne wala 'stext' error fix ho gaya hai (document card wali scene). Ab bina kisi key ke har scene ki asal free photo Wikimedia Commons/Openverse se aayegi, AI picture ki free limit khatam ho to bhi video nahi rukegi. Photo credits picture-credits.txt mein milenge. Error aaye to screen par saaf Roman Urdu message aayega, detail job.log mein hogi. Aap ki videos, API keys aur avatar mehfooz rahenge.",
   "include_avatar": false,
   "files": [
     {
       "path": "app.py",
-      "sha256": "1fb6a8ea36b7a64baf79db4cb410e52d8eacb428bf3754311d0100aa5905b0c1",
-      "size": 51847
+      "sha256": "9dab624f6661b2c328a69cbb54a3ab8ace7206135e3e9f245b4b9e21ce49e7e3",
+      "size": 52147
     },
     {
       "path": "cineforge.py",
-      "sha256": "8493ed1960adf77f0c10371f4160dd2b434361c930be0177d6debf1bfe9dba99",
-      "size": 208820
+      "sha256": "9b023da8acf59c3790d37d199ab36d02e7b7e4fc1b68d1e5a3dee0b16545ec99",
+      "size": 222006
     },
     {
       "path": "updater.py",
@@ -26,12 +26,12 @@
     },
     {
       "path": "README.md",
-      "sha256": "209fbe20c248feeb64ca9e4adce3568a029845a77298e936058213d4ca80f2c0",
-      "size": 23101
+      "sha256": "eeab7ca06b6bfeec4e3d0f676c2ce530b49434552c6e1e17b6c5a40d7338451c",
+      "size": 23275
     },
     {
       "path": "VERSION",
-      "sha256": "2985be8b28d3ade858e8d8fb4bc22f565b1bf6020dff982dce141f7721b9999c",
+      "sha256": "06e3fe4a7a1884d20d81cc7065ca8cfd4c394ec602c4d180ddc39bbd4f7da521",
       "size": 6
     },
     {

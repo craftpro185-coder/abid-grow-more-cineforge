@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Abid Grow More CineForge — HD Video Maker (v3.0.0)
+Abid Grow More CineForge — HD Video Maker (v3.0.1)
 Core pipeline: script -> voiceover -> motion-graphic scenes -> captions
 -> thumbnails -> 1920x1080 MP4 render with FFmpeg.
 
@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import textwrap
 import time
+import traceback
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -485,18 +486,22 @@ def suggest_style(text, topic=""):
     return best
 
 _VISUAL_NOUNS = [
-    (r"\b(port|shipping|container|factory|supply)\b", "container port cranes cargo ship sunset"),
-    (r"\b(senate|congress|capitol|vote|lawmaker)\b", "united states capitol building washington"),
-    (r"\b(white house|president)\b", "white house washington dc lawn"),
-    (r"\b(money|stock|market|invest|bank|dollar)\b", "stock market charts finance city skyline"),
-    (r"\b(health|doctor|hospital|diet|exercise)\b", "healthy lifestyle doctor wellness nature"),
-    (r"\b(ancient|empire|ruins|temple|king|war|history)\b", "ancient ruins temple golden light history"),
-    (r"\b(god|prayer|bible|church|faith|storm|sea)\b", "sunrise mountains peaceful valley light"),
-    (r"\b(city|street|people|family|home)\b", "city street people golden hour"),
-    (r"\b(mountain|river|forest|nature|ocean|sea)\b", "mountain river valley sunrise nature"),
-    (r"\b(technology|computer|phone|internet|robot|ai)\b", "modern technology city lights futuristic"),
-    (r"\b(school|student|book|learn|education)\b", "library books warm light study"),
-    (r"\b(food|kitchen|cook|restaurant)\b", "fresh food kitchen cooking warm"),
+    (r"\b(port|shipping|container|factory|supply)\b", "container ship port"),
+    (r"\b(senate|congress|capitol|vote|lawmaker|chamber)\b", "united states capitol"),
+    (r"\b(white house|president)\b", "white house washington"),
+    (r"\b(money|stock|market|invest|bank|dollar)\b", "stock market chart"),
+    (r"\b(health|doctor|hospital|diet|exercise)\b", "doctor hospital patient"),
+    (r"\b(ancient|empire|ruins|temple|king|war|history)\b", "ancient temple ruins"),
+    (r"\b(god|prayer|bible|church|faith|storm|sea)\b", "sunrise mountain valley"),
+    (r"\b(city|street|people|family|home)\b", "city street people"),
+    (r"\b(mountain|river|forest|nature|ocean|sea)\b", "mountain river valley"),
+    (r"\b(technology|computer|phone|internet|robot|ai)\b", "technology computer screen"),
+    (r"\b(school|student|book|learn|education)\b", "library books shelves"),
+    (r"\b(food|kitchen|cook|restaurant)\b", "kitchen cooking food"),
+    (r"\b(deadline|clock|calendar|days left|running out)\b", "clock tower time"),
+    (r"\b(document|documents|pages|files|court|judge|law|record)\b", "archive documents stack"),
+    (r"\b(desert|sand|dunes)\b", "desert road dunes"),
+    (r"\b(ocean|waves|beach|coast)\b", "ocean waves coast"),
 ]
 
 def _visual_query(scene, preset, topic=""):
@@ -2011,6 +2016,7 @@ def _document_card(draw, box, scene, progress=1.0):
                        fill=(178, 180, 188, 255))
         ly += 44
     # red stamp, rotated
+    stext = str(scene.get("stamp") or "")[:22]
     if not stext:
         draw.text((x0 + 510, y0 + 110), "The record is\nnow public.",
                   font=font_style(38, "sans", bold=False), fill=(90, 90, 100))
@@ -2019,7 +2025,6 @@ def _document_card(draw, box, scene, progress=1.0):
     sd = ImageDraw.Draw(stamp)
     sd.rounded_rectangle([8, 8, 612, 162], radius=18,
                          outline=(196, 30, 42, 240), width=10)
-    stext = str(scene.get("stamp") or "")[:22]
     sf = font_style(58, "condensed")
     while sd.textlength(stext, font=sf) > 560 and sf.size > 30:
         sf = font_style(sf.size - 6, "condensed")
@@ -3276,9 +3281,201 @@ def fetch_pexels_scene(query, log):
         log(f"Pexels picture nahi mili ({exc}); AI picture try ho rahi hai.")
         return None
 
+# Free no-key asal photos: Wikimedia Commons + Openverse. Pollinations
+# anonymous quota khatam ho to 402 deta hai, is liye asal photos pehle.
+# Ek source is job mein fail (429/402/busy) ho jaye to baqi scenes ke
+# liye use band kar dete hain taake har scene par waqt zaya na ho.
+_PICTURE_SOURCE_DOWN = set()
+
+def _strip_html(text):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(text or ""))).strip()
+
+def _attribution_path(dest):
+    return dest.with_suffix(".attribution.json")
+
+def _save_attribution(dest, attribution):
+    try:
+        _attribution_path(dest).write_text(
+            json.dumps(attribution, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+def _read_attribution(dest):
+    try:
+        return json.loads(_attribution_path(dest).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+def _clean_photo_query(query):
+    words = re.findall(r"[A-Za-z0-9']+", str(query or ""))
+    stop = {"the", "a", "an", "of", "in", "on", "at", "and", "with",
+            "cinematic", "photorealistic", "photo", "image", "wide", "shot"}
+    words = [w for w in words if w.lower() not in stop]
+    return " ".join(words[:6])
+
+def _title_matches_query(title, query):
+    """Irrelevant photo roko: title mein query ka kam az kam ek ahem
+    lafz hona chahiye (masalan documents wali query par jet ki photo nahi)."""
+    title_words = set(re.findall(r"[a-z]{4,}", str(title or "").lower()))
+    query_words = [w for w in re.findall(r"[a-z]{4,}", str(query or "").lower())
+                   if w not in ("united", "states", "photo", "image")]
+    if not query_words:
+        return True
+    return any(w in title_words or
+               any(tw.startswith(w[:5]) for tw in title_words)
+               for w in query_words)
+
+def fetch_wikimedia_scene(query, log, variant=0):
+    """Wikimedia Commons free photo (no key). Returns (path, attribution).
+    Core search API use hota hai (purana generator=search aksar
+    'cirrussearch-too-busy' deta tha), phir imageinfo se asal size/URL."""
+    query = _clean_photo_query(query)
+    if not query or "wikimedia" in _PICTURE_SOURCE_DOWN:
+        return None, {}
+    dest = _picture_cache_path("wikimedia", query.lower() + f"|{variant}")
+    if _valid_picture(dest):
+        cached_attr = _read_attribution(dest)
+        if _title_matches_query(cached_attr.get("title", ""), query):
+            return dest, cached_attr
+        dest.unlink(missing_ok=True)  # purani irrelevant cached photo
+    headers = {"User-Agent": "AbidGrowMoreCineForge/3.0.1 "
+                             "(https://github.com/craftpro185-coder/"
+                             "abid-grow-more-cineforge)"}
+    try:
+        search_url = ("https://api.wikimedia.org/core/v1/commons/search/page"
+                      "?limit=12&q=" + urllib.parse.quote(query))
+        req = urllib.request.Request(search_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            found = json.loads(resp.read().decode("utf-8"))
+        titles = [page.get("title", "") for page in found.get("pages", [])
+                  if page.get("title", "").lower().endswith(
+                      (".jpg", ".jpeg", ".png"))]
+        if not titles:
+            return None, {}
+        info_url = ("https://commons.wikimedia.org/w/api.php?action=query"
+                    "&prop=imageinfo&iiprop=url|size|mime|extmetadata"
+                    "&iiurlwidth=1600&format=json&titles=" +
+                    urllib.parse.quote("|".join(titles[:12])))
+        req = urllib.request.Request(info_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        pages = list(((data.get("query") or {}).get("pages") or {}).values())
+        by_title = {page.get("title"): page for page in pages}
+        candidates = []
+        for title in titles:  # search relevance order mehfooz rakho
+            page = by_title.get(title.replace("_", " ")) or by_title.get(title)
+            if not page:
+                continue
+            info = (page.get("imageinfo") or [{}])[0]
+            w, h = info.get("width", 0), info.get("height", 0)
+            if not (w >= 1000 and h >= 500 and w >= h * 1.15 and
+                    info.get("mime") in ("image/jpeg", "image/png")):
+                continue
+            if not _title_matches_query(page.get("title", ""), query):
+                continue
+            candidates.append((page, info))
+        if candidates:
+            start = variant % len(candidates)
+            candidates = candidates[start:] + candidates[:start]
+        for page, info in candidates[:4]:
+            try:
+                path = _download_picture(
+                    info.get("thumburl") or info.get("url"), dest, timeout=45)
+            except Exception:
+                continue
+            meta = info.get("extmetadata") or {}
+            attribution = {
+                "source": "Wikimedia Commons",
+                "title": page.get("title", ""),
+                "creator": _strip_html((meta.get("Artist") or {}).get("value")),
+                "license": _strip_html(
+                    (meta.get("LicenseShortName") or {}).get("value")),
+                "url": info.get("descriptionurl", ""),
+            }
+            _save_attribution(dest, attribution)
+            return path, attribution
+        return None, {}
+    except Exception as exc:
+        _PICTURE_SOURCE_DOWN.add("wikimedia")
+        log(f"Wikimedia photo nahi mili ({exc}); doosra free source "
+            "try ho raha hai.")
+        return None, {}
+
+def fetch_openverse_scene(query, log):
+    """Openverse free photo (no key basic). Returns (path, attribution)."""
+    query = _clean_photo_query(query)
+    if not query or "openverse" in _PICTURE_SOURCE_DOWN:
+        return None, {}
+    dest = _picture_cache_path("openverse", query.lower())
+    if _valid_picture(dest):
+        cached_attr = _read_attribution(dest)
+        if _title_matches_query(cached_attr.get("title", ""), query):
+            return dest, cached_attr
+        dest.unlink(missing_ok=True)
+    url = ("https://api.openverse.org/v1/images/?page_size=12"
+           "&filter_dead=false&license_type=commercial,modification&q=" +
+           urllib.parse.quote(query))
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "AbidGrowMoreCineForge/3.0.1 "
+                          "(https://github.com/craftpro185-coder/"
+                          "abid-grow-more-cineforge)"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        results = [r for r in data.get("results", [])
+                   if (r.get("width") or 0) >= 1000
+                   and (r.get("height") or 0) >= 500
+                   and (r.get("width") or 0) >= (r.get("height") or 1) * 1.15
+                   and r.get("url")]
+        results.sort(key=lambda r: -(r.get("width") or 0))
+        for result in results[:6]:
+            if not _title_matches_query(result.get("title", ""), query):
+                continue
+            try:
+                path = _download_picture(result["url"], dest, timeout=45)
+            except Exception:
+                continue
+            attribution = {
+                "source": "Openverse",
+                "title": result.get("title", ""),
+                "creator": result.get("creator", ""),
+                "license": " ".join(str(x) for x in (
+                    result.get("license", ""),
+                    result.get("license_version", "")) if x).strip(),
+                "url": result.get("foreign_landing_url", ""),
+            }
+            _save_attribution(dest, attribution)
+            return path, attribution
+        return None, {}
+    except Exception as exc:
+        _PICTURE_SOURCE_DOWN.add("openverse")
+        log(f"Openverse photo nahi mili ({exc}); AI picture try ho rahi hai.")
+        return None, {}
+
+def fetch_free_photo_scene(query, log, variant_no=0):
+    """Wikimedia pehle (zyada reliable), phir Openverse. Lambi query par
+    kuch na mile to chhoti query (3 alfaaz, phir 2) dobara try karo."""
+    cleaned = _clean_photo_query(query)
+    words = cleaned.split()
+    variants = []
+    for variant in (cleaned, " ".join(words[:3]), " ".join(words[:2])):
+        if variant and variant not in variants:
+            variants.append(variant)
+    for variant_index, variant in enumerate(variants):
+        path, attribution = fetch_wikimedia_scene(
+            variant, log, variant=variant_no + variant_index)
+        if path:
+            return path, attribution, "wikimedia"
+    for variant in variants:
+        path, attribution = fetch_openverse_scene(variant, log)
+        if path:
+            return path, attribution, "openverse"
+    return None, {}, ""
+
 def fetch_ai_scene(prompt, seed, log):
-    """Pollinations free AI image (no key). Timeout + 1 retry."""
-    if not prompt:
+    """Pollinations free AI image (no key). Timeout + 1 retry.
+    402 (anonymous quota khatam) aaye to is job mein dobara try nahi."""
+    if not prompt or "pollinations" in _PICTURE_SOURCE_DOWN:
         return None
     dest = _picture_cache_path("ai", prompt.lower())
     if _valid_picture(dest):
@@ -3292,6 +3489,12 @@ def fetch_ai_scene(prompt, seed, log):
             return _download_picture(url, dest, timeout=75)
         except Exception as exc:
             last = exc
+            if getattr(exc, "code", None) == 402:
+                _PICTURE_SOURCE_DOWN.add("pollinations")
+                log("AI picture ki free limit khatam ho gayi hai (402); "
+                    "baqi scenes mein asal free photo ya illustrated "
+                    "panel use hoga.")
+                return None
             time.sleep(2)
     log(f"AI picture nahi bani ({last}); illustrated panel use hoga.")
     return None
@@ -3299,35 +3502,52 @@ def fetch_ai_scene(prompt, seed, log):
 def acquire_scene_pictures(scenes, preset, source, work_dir, log,
                            ref_images=None):
     """Har scene ke liye picture lao. source: auto|pexels|ai|panels.
+    Auto order: reference > Pexels (key) > Wikimedia/Openverse free
+    asal photo > Pollinations AI > illustrated panel.
     Progress log Roman Urdu mein. Scene['picture'] set hota hai."""
     source = (source or "auto").strip().lower()
     if source not in ("auto", "pexels", "ai", "panels"):
         source = "auto"
+    _PICTURE_SOURCE_DOWN.clear()
     ref_images = ref_images or []
     pic_dir = work_dir / "pictures"
     pic_dir.mkdir(parents=True, exist_ok=True)
-    got = {"ref": 0, "pexels": 0, "ai": 0, "panel": 0}
+    got = {"ref": 0, "pexels": 0, "wikimedia": 0, "openverse": 0,
+           "ai": 0, "panel": 0}
+    query_counts = {}
     for i, scene in enumerate(scenes):
         log(f"Scene {i + 1}/{len(scenes)} picture ban rahi hai…")
         picture = None
+        source_name = ""
+        attribution = {}
         if ref_images:
             picture = Path(ref_images[i % len(ref_images)])
-            got["ref"] += 1
+            source_name = "ref"
         if picture is None and source in ("auto", "pexels"):
             picture = fetch_pexels_scene(scene.get("image_search_query", ""), log)
             if picture:
-                got["pexels"] += 1
+                source_name = "pexels"
+        if picture is None and source == "auto" and \
+                scene.get("visual_type") != "title":
+            query_key = scene.get("image_search_query", "").lower()
+            variant_no = query_counts.get(query_key, 0)
+            query_counts[query_key] = variant_no + 1
+            picture, attribution, source_name = fetch_free_photo_scene(
+                scene.get("image_search_query", ""), log,
+                variant_no=variant_no)
         if picture is None and source in ("auto", "ai") and \
                 scene.get("visual_type") != "title":
             picture = fetch_ai_scene(scene.get("ai_image_prompt", ""),
                                      seed=1000 + i * 17, log=log)
             if picture:
-                got["ai"] += 1
+                source_name = "ai"
         if picture is None:
             got["panel"] += 1
             scene["picture"] = ""
             scene["picture_source"] = "panel"
+            scene["picture_attribution"] = {}
             continue
+        got[source_name] = got.get(source_name, 0) + 1
         dest = pic_dir / f"scene-{i:03d}.jpg"
         try:
             if Path(picture).resolve() != dest.resolve():
@@ -3335,8 +3555,12 @@ def acquire_scene_pictures(scenes, preset, source, work_dir, log,
             scene["picture"] = str(dest)
         except Exception:
             scene["picture"] = str(picture)
-        scene["picture_source"] = ("ref" if ref_images else
-                                   "pexels" if got["pexels"] else "ai")
+        scene["picture_source"] = source_name
+        scene["picture_attribution"] = attribution
+        if attribution.get("title"):
+            caption = re.sub(r"^File:", "", attribution["title"])
+            caption = re.sub(r"\.(jpg|jpeg|png)$", "", caption, flags=re.I)
+            scene["photo_caption"] = caption.replace("_", " ")[:52]
     log("Pictures tayyar: " +
         ", ".join(f"{k} {v}" for k, v in got.items() if v) + ".")
     return scenes
@@ -3671,6 +3895,27 @@ def write_preset_extras(out_dir, preset, topic, channel, scenes, durations):
             "⚠️ Ghalat khabar channel ko nuqsan de sakti hai. Ek banda facts\n"
             "check karke tick kare, phir hi upload karein.\n", encoding="utf-8")
         extras["sources"] = str(src)
+    credits = []
+    for i, scene in enumerate(scenes):
+        attr = scene.get("picture_attribution") or {}
+        if attr:
+            credits.append(
+                f"Scene {i + 1}: {attr.get('title') or 'Photo'} — "
+                f"{attr.get('creator') or 'Unknown'} "
+                f"({attr.get('license') or 'license dekhein'}) "
+                f"via {attr.get('source') or ''} {attr.get('url') or ''}".strip())
+    if credits:
+        credit_text = ("PICTURE CREDITS\n"
+                       "Ye asal photos free license par li gayi hain. "
+                       "Publish karte waqt ye credits video description "
+                       "mein shamil karein.\n\n" + "\n".join(credits) + "\n")
+        credit_path = out_dir / "picture-credits.txt"
+        credit_path.write_text(credit_text, encoding="utf-8")
+        extras["picture_credits"] = str(credit_path)
+        desc_path = out_dir / "description.txt"
+        if desc_path.exists():
+            with desc_path.open("a", encoding="utf-8") as fh:
+                fh.write("\n" + credit_text)
     return extras
 
 
@@ -3729,7 +3974,7 @@ def _draw_sting(topic, channel, preset, kind="intro"):
                   "SUBSCRIBE", font=bf, fill=(255, 255, 255))
     return img
 
-def generate(config, log=print):
+def _generate_inner(config, log=print):
     """
     config keys: topic, niche, preset(general/bible/warning/politics),
     language(en/es/de), voice(male/female),
@@ -4067,3 +4312,42 @@ def generate(config, log=print):
     log(f"Done! Video: {video_path} ({result['duration_seconds']}s)")
     _log_file.close()
     return result
+
+
+FRIENDLY_ERROR_MSG = ("Video banane mein masla aa gaya hai. Ek dafa dobara "
+                      "try karein. Agar phir bhi na bane to output folder "
+                      "ki job.log file Muse ko bhej dein, wahin se fix "
+                      "bata dunga.")
+
+def generate(config, log=print):
+    """User ko raw Python error kabhi na dikhao: detail job.log mein,
+    screen par saaf Roman Urdu message. Roman Urdu wale ValueError /
+    FFmpeg message jaisay hain waisay hi jate hain."""
+    outputs = BASE_DIR / "outputs"
+    before = set(outputs.glob("*/*/job.log")) if outputs.exists() else set()
+    try:
+        return _generate_inner(config, log)
+    except (ValueError, RuntimeError) as exc:
+        if str(exc) == FFMPEG_MISSING_MSG or isinstance(exc, ValueError):
+            raise
+        _log_error_detail(before, exc)
+        raise RuntimeError(FRIENDLY_ERROR_MSG) from exc
+    except Exception as exc:
+        _log_error_detail(before, exc)
+        raise RuntimeError(FRIENDLY_ERROR_MSG) from exc
+
+def _log_error_detail(before, exc):
+    try:
+        outputs = BASE_DIR / "outputs"
+        logs = sorted(outputs.glob("*/*/job.log"),
+                      key=lambda p: p.stat().st_mtime) if outputs.exists() else []
+        new_logs = [p for p in logs if p not in before]
+        target = new_logs[-1] if new_logs else None
+        detail = traceback.format_exc()
+        if target:
+            with target.open("a", encoding="utf-8") as fh:
+                fh.write(f"\nERROR DETAIL (developer ke liye):\n{detail}\n")
+        else:
+            (BASE_DIR / "job-errors.log").write_text(detail, encoding="utf-8")
+    except Exception:
+        pass

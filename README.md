@@ -1,4 +1,4 @@
-# Abid Grow More CineForge — Universal HD Video Maker (v3.0.0)
+# Abid Grow More CineForge — Universal HD Video Maker (v3.0.1)
 
 Abid ke liye banaya gaya **free** HD video maker tool.
 
@@ -17,10 +17,12 @@ script bhi likhega. Groq key bhi chalti hai. Key na ho to rule engine script
 samajhta hai — tool bina key ke bhi poora chalta hai.
 
 **Har scene ki asal picture:** pehle Pexels stock photo (free key:
-pexels.com/api), phir free AI picture (bina key, internet chahiye, har
-picture mein kuch second lagte hain), aakhir mein tool ke illustrated
-panels. Advanced mein picture source badal sakte hain. Pictures cache ho
-jati hain, dobara nahi banti.
+pexels.com/api), phir **bina key ke asal free photos** Wikimedia Commons
+aur Openverse se (internet chahiye), phir free AI picture, aakhir mein
+tool ke illustrated panels. Advanced mein picture source badal sakte
+hain. Pictures cache ho jati hain, dobara nahi banti. Free photos ke
+credits output folder ki `picture-credits.txt` mein milte hain — publish
+karte waqt woh credits video description mein shamil karein.
 
 **Editing sab kuch:** animated infographics (charts grow, counters count,
 dot grids, donut, map pins, timeline), kinetic headline, lower-third,
@@ -32,8 +34,8 @@ captions SRT + burn. Har cheez ka switch Effects row mein hai.
 **Sachai wali limits:**
 - Gemini/Pexels free quota har key ki apni hoti hai — team ka har banda
   apni free key lagaye, ek key 200 channels ke liye kaafi nahi hogi.
-- AI pictures free hain lekin slow hain aur kabhi kabhi fail ho jati hain;
-  tab tool khud illustrated panel laga deta hai, video rukti nahi.
+- AI pictures ki free limit khatam ho sakti hai (402 error); tab tool
+  asal free photo ya illustrated panel laga deta hai, video rukti nahi.
 - Charts sirf asal numbers par bante hain jo script mein hon. Saal (2020)
   kabhi vote chart nahi banega. Phir bhi publish se pehle facts check
   karna team ki zimmedari hai.
