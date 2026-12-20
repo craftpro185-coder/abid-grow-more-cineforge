@@ -1,18 +1,18 @@
 {
   "app": "Abid Grow More CineForge",
-  "version": "2.2.2",
-  "notes": "v2.2.2: FFmpeg download fix — agar ek jagah (gyan.dev) se download fail ho to tool ab 10 minute intezaar nahi karega, foran doosri jagah (GitHub) se koshish karega. Agar setup 'Retrying in 600 seconds' par ruka hua hai to woh window band karke tool kholein, update lagayein, phir start dobara chalayein — FFmpeg khud download ho jayega. Aap ki videos, API keys aur avatar mehfooz rahenge.",
+  "version": "3.0.0",
+  "notes": "v3.0.0 UNIVERSAL: har qisam ki video — Auto style script se khud samjhta hai (News/Politics, Bible/Faith, Warning, Documentary/History, Finance, Health, Story, General). AI brain: free Gemini key ho to script samajh kar scene plan, sirf title se poori script. Har scene ki asal picture: Pexels free key, phir free AI picture, phir illustrated panels. Animated infographics, motion graphics, SFX, VFX, smooth transitions, intro/outro avatar sting, subscribe end card, background music option. Naya professional design, animated working avatar, fazool buttons khatam. Purane bugs fix: jumla kabhi beech mein nahi toot-ta, intro pehle, saal kabhi vote chart nahi banta, placeholder text video mein nahi aata. Aap ki videos, API keys aur avatar mehfooz rahenge.",
   "include_avatar": false,
   "files": [
     {
       "path": "app.py",
-      "sha256": "cdd076791936530fe5d8a90692a16122d5f172c400ce52f298a29b1178e0ae76",
-      "size": 41289
+      "sha256": "1fb6a8ea36b7a64baf79db4cb410e52d8eacb428bf3754311d0100aa5905b0c1",
+      "size": 51847
     },
     {
       "path": "cineforge.py",
-      "sha256": "f7ed808e3de556b7d16e87a74ee43783ad0ebb67d679b77707d53b4e7b25d0d4",
-      "size": 146406
+      "sha256": "8493ed1960adf77f0c10371f4160dd2b434361c930be0177d6debf1bfe9dba99",
+      "size": 208820
     },
     {
       "path": "updater.py",
@@ -26,12 +26,12 @@
     },
     {
       "path": "README.md",
-      "sha256": "634ce7885b2d5220e685c0a9db8dbeb78746171e1d1dbe3cf86c23bd93d72d80",
-      "size": 21081
+      "sha256": "209fbe20c248feeb64ca9e4adce3568a029845a77298e936058213d4ca80f2c0",
+      "size": 23101
     },
     {
       "path": "VERSION",
-      "sha256": "91930425f31d5132e78e0ad7195620e435121a2fdf87cf655f8323aa45ae0468",
+      "sha256": "2985be8b28d3ade858e8d8fb4bc22f565b1bf6020dff982dce141f7721b9999c",
       "size": 6
     },
     {
@@ -75,6 +75,21 @@
       "size": 343550
     },
     {
+      "path": "assets/characters/politician_left.png.b64",
+      "sha256": "714ebb8495d214040e4558a871012e12f5ae73b92f6e6ad4785a2a960932c333",
+      "size": 523710
+    },
+    {
+      "path": "assets/characters/politician_right.png.b64",
+      "sha256": "152d4947320430d03c9f8c3c9c56c5c57d68d379c36c13d1488acbe705874b71",
+      "size": 528642
+    },
+    {
+      "path": "assets/characters/red_robed.png.b64",
+      "sha256": "845acd8d6571db48ddc461f02cd05ebe471e992097921121011234782f982291",
+      "size": 1047679
+    },
+    {
       "path": "assets/characters/robed.png.b64",
       "sha256": "f7dd4d9c6f2f39d3a2cbf2b20627eab47c34b7708b29b1ddbb62a2d9c6ec73d2",
       "size": 858814
@@ -85,19 +100,99 @@
       "size": 1040712
     },
     {
-      "path": "assets/characters/red_robed.png.b64",
-      "sha256": "845acd8d6571db48ddc461f02cd05ebe471e992097921121011234782f982291",
-      "size": 1047679
+      "path": "assets/panels/bible-desert.jpg.b64",
+      "sha256": "400cbe82bc780aea57631a26e51c6d44069ff603136d5d9514d0d9e18f7a7002",
+      "size": 95829
     },
     {
-      "path": "assets/characters/politician_left.png.b64",
-      "sha256": "714ebb8495d214040e4558a871012e12f5ae73b92f6e6ad4785a2a960932c333",
-      "size": 523710
+      "path": "assets/panels/bible-mountain.jpg.b64",
+      "sha256": "1af72afef646ebc5b638513038ac6e6d168b247bcd03ce4a0e2f379f3ecbd2cb",
+      "size": 104672
     },
     {
-      "path": "assets/characters/politician_right.png.b64",
-      "sha256": "152d4947320430d03c9f8c3c9c56c5c57d68d379c36c13d1488acbe705874b71",
-      "size": 528642
+      "path": "assets/panels/bible-scroll.jpg.b64",
+      "sha256": "e05bc4ccba94e657c841e9b721f8bb78d31708c18d16368342882c5a417b084d",
+      "size": 91614
+    },
+    {
+      "path": "assets/panels/bible-sea.jpg.b64",
+      "sha256": "c396c3fa0b7659f51dfecefd528a7d4bbc179949730b789700c3c511b03aadfd",
+      "size": 83886
+    },
+    {
+      "path": "assets/panels/bible-temple.jpg.b64",
+      "sha256": "04733459976cf44faffd185cd4b9b12c915dd8dece1bf34d4093ff375926257c",
+      "size": 111991
+    },
+    {
+      "path": "assets/panels/bible-village.jpg.b64",
+      "sha256": "2d1babb3b7c69259e79309a1c2ec10484ff2cc683d3c857a5ae082a69e8c2219",
+      "size": 113888
+    },
+    {
+      "path": "assets/panels/politics-capitol.jpg.b64",
+      "sha256": "4b3b844bcbcb0b87f657eb10b9fe424c1174b2e11fdc10f23e84cbdf5215beb4",
+      "size": 101527
+    },
+    {
+      "path": "assets/panels/politics-chamber.jpg.b64",
+      "sha256": "b29f0659538beeaa8b26d06e79dd8bec0d7316ea899a709051e1f6e21f83553f",
+      "size": 112056
+    },
+    {
+      "path": "assets/panels/politics-document.jpg.b64",
+      "sha256": "88e259f0cad52752919fea9ece77727a216028eb12c04329702148a216ee4c36",
+      "size": 67566
+    },
+    {
+      "path": "assets/panels/politics-map.jpg.b64",
+      "sha256": "527966edc830fe859513d6cd3e0215511577df8848fcaaddb6587f48838eb5e0",
+      "size": 104311
+    },
+    {
+      "path": "assets/panels/politics-port.jpg.b64",
+      "sha256": "82b895bc1753f5e7544cc9474fbf632df468b0066eb4e40441f0c79d49f7dcd7",
+      "size": 91298
+    },
+    {
+      "path": "assets/panels/politics-whitehouse.jpg.b64",
+      "sha256": "aa69ddf54a6f8bf0c6c671631cd23de67202f6b7383e605ccd36ef40e9d8fe81",
+      "size": 110479
+    },
+    {
+      "path": "assets/sfx/boom.wav.b64",
+      "sha256": "3fdfda084e3d1da0054480c7c896c363d0ea5cfb2513cb3978eceb8c64e1abb6",
+      "size": 95379
+    },
+    {
+      "path": "assets/sfx/click.wav.b64",
+      "sha256": "2aff29bcb00f8b5b552911bf5c803e4e864d3c691e04d65956569140c401f071",
+      "size": 8402
+    },
+    {
+      "path": "assets/sfx/ding.wav.b64",
+      "sha256": "ee03093d773495d70b753d01e59f3260fa6ea11e1de70f326c0c0a2777fe6377",
+      "size": 107294
+    },
+    {
+      "path": "assets/sfx/pop.wav.b64",
+      "sha256": "47af9648ab2dc0fe566d70cadd34eb7b8af1d1ee79d7a367291e447fed1772b7",
+      "size": 19125
+    },
+    {
+      "path": "assets/sfx/riser.wav.b64",
+      "sha256": "73ae0f7bfc63e6a604079ba872ad8fbf44a12c9fc2801ab750bd5963f1dbe561",
+      "size": 131123
+    },
+    {
+      "path": "assets/sfx/whoosh.wav.b64",
+      "sha256": "eb0d61f32ee23a22313cda318907dc647d3a43c1ebb95e0262f8f3647b50d80f",
+      "size": 65592
+    },
+    {
+      "path": "assets/music/ambient.mp3.b64",
+      "sha256": "e3976437208415aceac9261d098d3fc8a0a3691c4ee5292547c97cb4b99ea47e",
+      "size": 346448
     }
   ]
 }
