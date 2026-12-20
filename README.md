@@ -353,3 +353,11 @@ Tool ke upar wale hisse mein aap ke naam **"Abid Grow More"** ke saath aap ka pr
 
 - **Photo badalni ho** to apni square photo ko `avatar.png` naam de kar `assets` folder mein purani file se replace kar dein. Tool restart karein, nayi photo nazar aayegi.
 - UI mein **"Thumbnail par mera avatar/logo watermark lagayein"** tick karne se wohi avatar har thumbnail ke corner par channel logo ki tarah lag jayega.
+
+## v1.1.0 (build 410) — 3 Channels + Auto Upload + Heavy Editing
+- Har visual max 5-6 second, har script line ki apni picture (line -> visual query -> source job.log mein), B-roll cuts har 3-5 second.
+- Heavy editing: motion blur, whip pan, zoom blur, light leak, glitch/RGB split, film burn, morph dissolve, speed ramp, kinetic text, callout arrows/circles, 3D parallax/tilt, paint bucket fill, whiteboard draw-on. Sab Full HD 1920x1080.
+- Avatar Muse jaisa animated: palkein, sochna, laptop typing, bolna, celebrate — asal kaam ke status ke saath.
+- 3 channel profiles dashboard, har channel ka style/voice/schedule/privacy.
+- YouTube auto-upload: pehle docs/YOUTUBE-SETUP-Roman-Urdu.md parh kar apna Google Cloud OAuth Client ID/Secret Settings mein dalen (Muse ko na bhejen), har channel Connect karein. Video private upload hoti hai, check karke public karein. Free quota ~6 uploads/day.
+- Pinkio auto-import: Settings mein Pinkio export folder dalen, nayi voiceover khud attach, saath wali same-name .txt script bhar degi.
