@@ -1,19 +1,19 @@
 {
   "app": "Abid Grow More CineForge",
-  "version": "1.0.0",
-  "build": 400,
-  "notes": "v1.0.0 NAYI SHURUAAT (build 400): asal animation har scene mein (kinetic text, animated charts, picture zoom/pan), captions bottom karaoke (center wala masla khatam), har scene mein infographic, laptop par typing karta working avatar, do naye styles Handwritten Whiteboard + Stick Figure Story, Sample Video Style Learning (Advanced mein sample dein, style seekho), pictures ke sources: Flow folder, Pixabay/Pexels stock, free photos, Gemini AI pictures. Purane v3.0.1 se aane ke liye ek dafa MANUAL-INSTALL zip tool folder mein extract karke replace karein; us ke baad auto-update chalega. Videos, keys, avatar mehfooz rahenge.",
+  "version": "1.1.0",
+  "build": 410,
+  "notes": "v1.1.0 (build 410): har visual max 5-6 second, har script line ki apni picture, heavy editing (motion blur, whip pan, zoom blur, light leak, glitch, film burn, 3D parallax, paint bucket), Muse jaisa animated avatar, 3 channel profiles + YouTube auto-upload (guide docs folder mein), Pinkio voiceover auto-import. Videos, keys, avatar mehfooz rahenge.",
   "include_avatar": false,
   "files": [
     {
       "path": "app.py",
-      "sha256": "5e35ef895163f0588ff92572b2a1277203c951f774cc3123bc7ff12914b01819",
-      "size": 60527
+      "sha256": "6b2da45dac14665310d0d7ea32392485a3b28bbf200a37058410d13093c02fec",
+      "size": 119910
     },
     {
       "path": "cineforge.py",
-      "sha256": "d7301ff2597f704919e4189ccb508cac33ecdce8e61d3029cfed9cfd81174302",
-      "size": 269536
+      "sha256": "c87b6259532ec89288c25b9d92ec643c11c0ff904f0919e21ebd6b37b0b841fb",
+      "size": 312898
     },
     {
       "path": "updater.py",
@@ -27,12 +27,12 @@
     },
     {
       "path": "README.md",
-      "sha256": "7fbe6241a0996d81c91936f0c27de120607299039ceb6e5078b34ca20ae73486",
-      "size": 25103
+      "sha256": "4afbf5b573d4211eda84ded4a8835eb941da11d9a9832c6fc8b5e9b1916853b0",
+      "size": 26137
     },
     {
       "path": "VERSION",
-      "sha256": "59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03",
+      "sha256": "1575e1af4a95f12f70b4ee6a6adce8160953d93ea17dc2611b90883ccc3ad3b8",
       "size": 6
     },
     {
@@ -199,6 +199,16 @@
       "path": "assets/music/ambient.mp3.b64",
       "sha256": "e3976437208415aceac9261d098d3fc8a0a3691c4ee5292547c97cb4b99ea47e",
       "size": 346448
+    },
+    {
+      "path": "youtube_upload.py",
+      "sha256": "8a9c0744235424dbae22a812814cc675c78f360d25537e3d747b25dc5152b818",
+      "size": 24118
+    },
+    {
+      "path": "docs/YOUTUBE-SETUP-Roman-Urdu.md",
+      "sha256": "83b9c73070b307c3aea02596b8e73733cc6d786a9604a48a09f00b4fbd8b00a1",
+      "size": 7258
     }
   ]
 }
