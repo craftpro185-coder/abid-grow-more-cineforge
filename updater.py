@@ -57,6 +57,28 @@ def current_version(base_dir=None):
         return "2.0"
 
 
+def current_build(base_dir=None):
+    """Local manifest se monotonic build number (version reset ke baad
+    asal comparison build se hoti hai: v1.0.0 build 400 > v3.0.1)."""
+    base = Path(base_dir or BASE_DIR)
+    try:
+        manifest = json.loads((base / MANIFEST_NAME).read_text(encoding="utf-8"))
+        return int(manifest.get("build") or 0)
+    except Exception:
+        return 0
+
+
+def _is_newer(new_version, new_build, base):
+    """Build dono taraf ho to build compare; naya build>=400 aur purana
+    bina build (v3.x) ho to bhi naya hai (version reset crossing)."""
+    cur_build = current_build(base)
+    if new_build and cur_build:
+        return new_build > cur_build
+    if new_build and new_build >= 400 and not cur_build:
+        return True
+    return _version_tuple(new_version) > _version_tuple(current_version(base))
+
+
 def _version_tuple(value):
     parts = re.findall(r"\d+", str(value or ""))
     return tuple(int(p) for p in parts[:4]) or (0,)
@@ -129,7 +151,9 @@ def validate_update(data, base_dir=None):
     """Zip ko check karo, kuch change kiye baghair. Manifest return karta hai."""
     base = Path(base_dir or BASE_DIR)
     zf, prefix, manifest, version, files = _open_update(data)
-    if _version_tuple(version) < _version_tuple(current_version(base)):
+    new_build = int(manifest.get("build") or 0)
+    if not _is_newer(version, new_build, base) and \
+            _version_tuple(version) != _version_tuple(current_version(base)):
         raise UpdateError(
             f"Ye update purani hai (v{version}), aap ke paas pehle se "
             f"v{current_version(base)} hai. Kuch change nahi kiya gaya.")
@@ -167,7 +191,7 @@ def validate_update(data, base_dir=None):
                         f"File {rel} ka checksum match nahi hua — download adhoora ya file "
                         "badli hui ho sakti hai. Kuch change nahi kiya gaya, file dobara download karein.")
         checked.append(rel)
-    return {"version": version, "files": checked,
+    return {"version": version, "build": new_build, "files": checked,
             "notes": str(manifest.get("notes") or ""),
             "include_avatar": bool(manifest.get("include_avatar"))}
 
@@ -367,11 +391,14 @@ def check_github_update(repo=None, base_dir=None, opener=None):
             "woh repo theek kar dega. Tab tak manual update file laga sakte hain.")
     current = current_version(base)
     notes = ""
+    remote_build = 0
     raw_manifest = _http_get(RAW_MANIFEST_URL.format(owner=owner, repo=name),
                              opener=opener, not_found_ok=True)
     if raw_manifest:
         try:
-            notes = str(json.loads(raw_manifest.decode("utf-8")).get("notes") or "")[:2000]
+            remote_manifest = json.loads(raw_manifest.decode("utf-8"))
+            notes = str(remote_manifest.get("notes") or "")[:2000]
+            remote_build = int(remote_manifest.get("build") or 0)
         except Exception:
             notes = ""
     result = {"repo": repo, "current": current, "latest": latest, "source": "repo",
@@ -379,7 +406,7 @@ def check_github_update(repo=None, base_dir=None, opener=None):
               "html_url": f"https://github.com/{owner}/{name}",
               "asset_name": f"{name}-main.zip (GitHub repo archive)",
               "asset_url": CODELOAD_URL.format(owner=owner, repo=name)}
-    if _version_tuple(latest) <= _version_tuple(current):
+    if not _is_newer(latest, remote_build, base):
         result["status"] = "up_to_date"
         result["message"] = f"Aap ke paas latest version hai (v{current}). Koi update nahi hai."
         return result

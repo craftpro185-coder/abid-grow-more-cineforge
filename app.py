@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Abid Grow More CineForge — HD Video Maker (v2.3.0)
+Abid Grow More CineForge — HD Video Maker (v1.0.0, build 400)
 Local web UI. Run:  python app.py            -> http://127.0.0.1:8765
 Demo render:        python app.py --demo     -> short test video, no UI
 """
@@ -50,6 +50,29 @@ def ensure_avatar(base_dir=None):
 
 
 ensure_avatar()
+
+
+def ensure_working_avatar(base_dir=None):
+    """Laptop par kaam karta avatar: assets/avatar-working.png.b64 se
+    decode karo agar missing ho (fresh clone / auto-update)."""
+    base = Path(base_dir or BASE_DIR)
+    dest = base / "assets" / "avatar-working.png"
+    encoded = base / "assets" / "avatar-working.png.b64"
+    if dest.is_file() and dest.stat().st_size > 0:
+        return dest
+    if encoded.is_file():
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(base64.b64decode(
+                "".join(encoded.read_text(encoding="ascii").split())))
+            print("[avatar] working avatar b64 se bana liya gaya.", flush=True)
+        except Exception as exc:
+            print(f"[avatar] working avatar decode nahi ho saka: {exc}",
+                  flush=True)
+    return dest
+
+
+ensure_working_avatar()
 
 
 def ensure_character_assets(base_dir=None):
@@ -217,7 +240,7 @@ def start_job(kind, payload):
     return job_id
 
 
-KEY_FIELDS = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY", "pexels": "PEXELS_API_KEY"}
+KEY_FIELDS = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY", "pexels": "PEXELS_API_KEY", "pixabay": "PIXABAY_API_KEY"}
 
 
 def settings_status():
@@ -253,14 +276,30 @@ HTML = r"""<!DOCTYPE html>
 body{margin:0;font-family:Inter,"Segoe UI",system-ui,Arial,sans-serif;background:var(--bg);color:var(--txt);-webkit-font-smoothing:antialiased}
 .wrap{max-width:1040px;margin:0 auto;padding:34px 22px 70px}
 header.hero{display:flex;gap:22px;align-items:center;margin-bottom:26px}
-.avatar-wrap{position:relative;width:112px;height:112px;flex:none}
-.avatar{width:112px;height:112px;border-radius:50%;object-fit:cover;border:2px solid var(--line);background:var(--panel2);animation:floaty 4.5s ease-in-out infinite;position:relative;z-index:2}
-.avatar-ring{position:absolute;inset:-7px;border-radius:50%;border:2px solid transparent;z-index:1}
-.avatar-wrap.idle .avatar-ring{border-top-color:var(--acc);animation:spin 7s linear infinite;opacity:.55}
-.avatar-wrap.working .avatar-ring{border-top-color:var(--acc);border-right-color:var(--acc);animation:spin 1.1s linear infinite;box-shadow:0 0 26px var(--acc-soft)}
-.avatar-wrap.working .avatar{animation:pulse 1.6s ease-in-out infinite}
-.avatar-wrap.done .avatar-ring{border-color:var(--ok);box-shadow:0 0 22px #2fbf7133}
+.avatar-wrap{position:relative;width:252px;height:196px;flex:none;border-radius:18px;background:radial-gradient(120% 130% at 70% 20%,#232842 0%,#14161f 62%);border:1px solid var(--line);overflow:hidden;box-shadow:0 14px 38px #00000055}
+.avatar{position:absolute;left:50%;bottom:-4px;width:236px;transform:translateX(-50%);z-index:2;filter:drop-shadow(0 10px 18px #000a)}
+.avatar-wrap.idle .avatar{animation:breathe 4.2s ease-in-out infinite}
+.avatar-wrap.working .avatar{animation:typing .34s ease-in-out infinite}
+.avatar-wrap.done .avatar{animation:celebrate .7s ease-in-out 3}
+.avatar-wrap.error .avatar{filter:grayscale(.55) drop-shadow(0 10px 18px #000a)}
+.screen-glow{position:absolute;right:16px;top:74px;width:96px;height:64px;z-index:3;border-radius:6px;background:linear-gradient(120deg,#7c5cff33,#22d3ee26);mix-blend-mode:screen;opacity:.35;pointer-events:none}
+.avatar-wrap.working .screen-glow{animation:glowpulse 1.15s ease-in-out infinite}
+.timeline-lines{position:absolute;right:24px;top:112px;width:82px;z-index:4;display:flex;flex-direction:column;gap:4px;opacity:0;pointer-events:none}
+.timeline-lines i{display:block;height:5px;border-radius:3px;background:linear-gradient(90deg,#7c5cff,#22d3ee,#f472b6);background-size:200% 100%}
+.avatar-wrap.working .timeline-lines{opacity:.92}
+.avatar-wrap.working .timeline-lines i{animation:lineslide 1.3s linear infinite}
+.timeline-lines i:nth-child(2){width:72%;animation-delay:.18s}
+.timeline-lines i:nth-child(3){width:86%;animation-delay:.36s}
+.avatar-ring{position:absolute;inset:0;border-radius:18px;border:2px solid transparent;z-index:5;pointer-events:none}
+.avatar-wrap.working .avatar-ring{border-top-color:var(--acc);border-right-color:var(--acc);animation:ringpulse 1.1s ease-in-out infinite}
+.avatar-wrap.done .avatar-ring{border-color:var(--ok);box-shadow:inset 0 0 26px #2fbf7133}
 .avatar-wrap.error .avatar-ring{border-color:var(--err)}
+@keyframes breathe{0%,100%{transform:translateX(-50%) translateY(0)}50%{transform:translateX(-50%) translateY(-3px)}}
+@keyframes typing{0%,100%{transform:translateX(-50%) translateY(0) rotate(0)}50%{transform:translateX(-50%) translateY(2.5px) rotate(.35deg)}}
+@keyframes celebrate{0%,100%{transform:translateX(-50%) translateY(0)}40%{transform:translateX(-50%) translateY(-13px) rotate(-1.2deg)}}
+@keyframes glowpulse{0%,100%{opacity:.35}50%{opacity:.95}}
+@keyframes lineslide{from{background-position:0 0}to{background-position:200% 0}}
+@keyframes ringpulse{0%,100%{opacity:.45}50%{opacity:1}}
 .avatar-badge{position:absolute;right:2px;bottom:2px;width:30px;height:30px;border-radius:50%;background:var(--panel);border:2px solid var(--line);display:none;align-items:center;justify-content:center;font-size:16px;font-weight:800;z-index:3}
 .avatar-wrap.done .avatar-badge{display:flex;color:var(--ok);border-color:var(--ok)}
 .avatar-wrap.error .avatar-badge{display:flex;color:var(--err);border-color:var(--err)}
@@ -320,13 +359,14 @@ details.card{padding:0}details.card>summary{cursor:pointer;font-weight:650;paddi
 details.card>summary::-webkit-details-marker{display:none}
 details.card>.inner{padding:0 24px 24px}
 #vodrop{border:1.5px dashed #343b4f;border-radius:14px;padding:22px;text-align:center;background:#0f1117}
-@media(max-width:600px){.avatar-wrap,.avatar{width:84px;height:84px}h1{font-size:23px}.wrap{padding:22px 14px 50px}}
+@media(max-width:600px){.avatar-wrap{width:196px;height:154px}.avatar{width:184px}h1{font-size:23px}.wrap{padding:22px 14px 50px}}
 </style></head><body><div class="wrap">
 <header class="hero">
 <div class="avatar-wrap idle" id="avatarWrap">
-<div class="orbit"><i></i><i></i><i></i></div>
+<img class="avatar" src="/assets/avatar-working.png" alt="Abid laptop par video bana raha hai">
+<div class="screen-glow"></div>
+<div class="timeline-lines"><i></i><i></i><i></i></div>
 <div class="avatar-ring"></div>
-<img class="avatar" src="/assets/avatar.png" alt="Abid Grow More">
 <div class="avatar-badge" id="avatarBadge">✓</div>
 </div>
 <div>
@@ -370,6 +410,8 @@ __FFMPEG_WARNING__
 <label class="preset"><input type="radio" name="preset" value="health" onchange="presetChanged()"><b>Health</b><small>Fresh teal style, wellness pictures, practical points.</small></label>
 <label class="preset"><input type="radio" name="preset" value="story" onchange="presetChanged()"><b>Story / Motivation</b><small>Emotional cinematic scenes, particles, kahani wala andaaz.</small></label>
 <label class="preset"><input type="radio" name="preset" value="general" onchange="presetChanged()"><b>General</b><small>Har niche ke liye motion graphics + asal pictures.</small></label>
+<label class="preset"><input type="radio" name="preset" value="whiteboard" onchange="presetChanged()"><b>Handwritten Whiteboard</b><small>Board par haath se likhta text, sketch icons, marker underline — faith channels jaisa.</small></label>
+<label class="preset"><input type="radio" name="preset" value="stick" onchange="presetChanged()"><b>Stick Figure Story</b><small>Stick figure acting karega — chale, bhaage, dua kare, gire, jeete. Kahani wali videos ke liye.</small></label>
 </div>
 <div class="warnbox" id="factwarn"><b>FACT-CHECK LAZMI HAI:</b> Politics preset mein tool script aur charts bana dega, lekin har number, date aur khabar publish karne se pehle apne verified source se check karein. Ghalat khabar channel ko nuqsan de sakti hai. Output mein <b>sources.txt</b> checklist milegi.</div>
 <div class="effects"><span class="fx-title">Effects</span>
@@ -397,24 +439,37 @@ __FFMPEG_WARNING__
 <label class="check"><input type="checkbox" id="watermark"> Thumbnail par mera avatar/logo watermark lagayein</label>
 <label class="check"><input type="checkbox" id="nvenc"> Nvidia GPU render (NVENC) — fail ho to CPU par auto-switch</label>
 <div><label>Scene pictures kahan se aayein?</label><select id="picture_source">
-<option value="auto" selected>Auto — asal free photos (Wikimedia/Openverse), phir AI picture, phir illustrated panel</option>
+<option value="auto" selected>Auto — Flow folder / stock (Pexels/Pixabay) / free photos / Gemini AI picture / panel</option>
 <option value="ai">AI pictures (free, bina key — thoda waqt lagega)</option>
-<option value="pexels">Pexels stock photos (free key chahiye)</option>
+<option value="pexels">Stock photos — Pexels ya Pixabay (free key chahiye)</option>
 <option value="panels">Sirf illustrated panels (sab se tez, offline)</option>
 </select></div>
 <div><label>SFX volume</label><input id="sfx_volume" type="range" min="0" max="100" value="35"></div>
+<div class="full" style="border-top:1px solid var(--line);padding-top:16px">
+<label><b>Sample video se style seekho</b> — 30 second se 1 minute ki sample video dein, tool usi type ki videos banana seekh lega (pacing, rang, captions, transitions)</label>
+<div class="grid">
+<div><input id="samplefile" type="file" accept="video/mp4,video/quicktime,.mp4,.mov"></div>
+<div><input id="samplename" placeholder="Style ka naam, masalan: Mera Faith Style"></div>
+</div>
+<p><button class="alt" onclick="learnStyle()">Style Seekho</button> <small id="learnmsg"></small></p>
+<label>Mera seekha hua style use karein (khaali rakhein to upar wala style chalega)</label>
+<select id="customstyle"><option value="">— koi custom style nahi —</option></select>
+<p><button class="linkbtn" onclick="deleteStyle()">Select kiya hua custom style delete karein</button></p>
+</div>
 </div></details>
 </div>
 
 <details class="card"><summary>Settings — Free API Keys (optional)</summary><div class="inner">
-<p><small>Tool bina key ke bhi poora chalta hai. AI brain (script samajhna + scene plan + title se poori script) ke liye <b>Gemini free key</b> sab se behtar hai. Asal stock pictures ke liye <b>Pexels free key</b> lagayein. Bina key ke bhi asal photos free sources (Wikimedia/Openverse) se aati hain aur rule engine script samajhta hai. Apni <b>free</b> key yahan ek dafa paste kar dein — key sirf aap ke laptop ki <b>.env</b> file mein save hogi, kahin bheji nahi jati, aur dobara screen par show bhi nahi hoti.<br>
+<p><small>Tool bina key ke bhi poora chalta hai. AI brain (script samajhna + scene plan + title se poori script) ke liye <b>Gemini free key</b> sab se behtar hai. Asal stock pictures ke liye <b>Pixabay free key</b> lagayein (Pexels ne nayi keys rok di hain, Pixabay free hai). <b>Gemini key</b> se AI pictures bhi banti hain — Google Flow ka API nahi hai, lekin Flow se banayi images tool ke <b>uploads/flow</b> folder mein daal dein to tool scene order mein khud use kar lega. Bina key ke bhi asal photos free sources (Wikimedia/Openverse) se aati hain aur rule engine script samajhta hai. Apni <b>free</b> key yahan ek dafa paste kar dein — key sirf aap ke laptop ki <b>.env</b> file mein save hogi, kahin bheji nahi jati, aur dobara screen par show bhi nahi hoti.<br>
 Free key yahan se milegi: <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#c4b5fd">Google Gemini</a> ·
 <a href="https://console.groq.com/keys" target="_blank" style="color:#c4b5fd">Groq</a> ·
-<a href="https://www.pexels.com/api/" target="_blank" style="color:#c4b5fd">Pexels (stock photos)</a></small></p>
+<a href="https://pixabay.com/api/docs/" target="_blank" style="color:#c4b5fd">Pixabay (stock photos)</a> ·
+<a href="https://www.pexels.com/api/" target="_blank" style="color:#c4b5fd">Pexels</a></small></p>
 <div class="grid">
 <div><label>Gemini API key <span id="st-gemini"></span></label><input id="key-gemini" type="password" placeholder="AIza…"></div>
 <div><label>Groq API key <span id="st-groq"></span></label><input id="key-groq" type="password" placeholder="gsk_…"></div>
 <div><label>Pexels API key <span id="st-pexels"></span></label><input id="key-pexels" type="password" placeholder="Pexels key"></div>
+<div><label>Pixabay API key <span id="st-pixabay"></span></label><input id="key-pixabay" type="password" placeholder="Pixabay key"></div>
 <div style="align-self:end"><button class="alt" onclick="saveKeys()">Keys Save Karein</button></div>
 </div><p id="keymsg"><small></small></p></div></details>
 
@@ -516,7 +571,7 @@ async function generate(demoMode){
   if(!demoMode&&!$('script').value.trim()&&!$('voiceover').files[0]&&!$('topic').value.trim()){alert('Script paste karein ya voiceover audio select karein — bas yehi chahiye.');return;}
   $('go').disabled=true;$('result').innerHTML='';setAvatar('working','Script samajh raha hoon','shuru kar raha hoon');
   const payload={topic:$('topic').value,niche:$('niche').value,channel:$('channel').value||'',
-    preset:selectedPreset(),language:$('language').value,voice:$('voice').value,minutes:parseFloat($('minutes').value),
+    preset:($('customstyle').value||selectedPreset()),language:$('language').value,voice:$('voice').value,minutes:parseFloat($('minutes').value),
     color:$('color').value,thumb_text:$('thumb_text').value,script:$('script').value,burn_captions:$('burn').checked,
     use_nvenc:$('nvenc').checked,avatar_watermark:$('watermark').checked,
     picture_source:$('picture_source').value,motion_graphics:$('motion_graphics').checked,
@@ -527,20 +582,56 @@ async function generate(demoMode){
   const j=await r.json();if(!r.ok){alert('Error: '+j.error);setAvatar('error','Shuru nahi ho saka',j.error);$('go').disabled=false;return;}currentJob=j.job;$('cancel').style.display='inline-block';poll(j.job);
 }
 function demo(){generate(true);}
+async function loadStyles(){
+  try{const r=await fetch('/api/styles');const j=await r.json();
+  const sel=$('customstyle');const cur=sel.value;
+  sel.innerHTML='<option value="">— koi custom style nahi —</option>';
+  for(const st of j.styles){const o=document.createElement('option');
+    o.value='custom:'+st.slug;o.textContent='Mera Style: '+st.name+
+    (st.scene_seconds?' (scene ~'+st.scene_seconds+'s)':'');sel.appendChild(o);}
+  sel.value=cur;}catch(e){}
+}
+async function learnStyle(){
+  const f=$('samplefile').files[0];const name=$('samplename').value.trim();
+  if(!f){alert('Pehle sample video select karein (mp4/mov).');return;}
+  if(!name){alert('Style ka naam likhein.');return;}
+  $('learnmsg').textContent='Style seekh raha hoon, thoda intezaar karein…';
+  setAvatar('working','Sample video ka style seekh raha hoon',name);
+  const data=await new Promise(res=>{const r=new FileReader();
+    r.onload=()=>res(r.result.split(',')[1]);r.readAsDataURL(f);});
+  const r=await fetch('/api/learn-style',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:name,filename:f.name,data:data})});
+  const j=await r.json();
+  if(!r.ok){$('learnmsg').textContent='Error: '+j.error;
+    setAvatar('error','Style nahi seekh saka',j.error);return;}
+  $('learnmsg').textContent='Style seekh liya: scene ~'+j.profile.scene_seconds+
+    's, accent '+j.profile.accent+', captions '+j.profile.caption.position;
+  setAvatar('done','Style seekh liya','ab is style mein video bana sakta hoon');
+  await loadStyles();$('customstyle').value='custom:'+j.profile.slug;
+}
+async function deleteStyle(){
+  const v=$('customstyle').value;
+  if(!v){alert('Pehle custom style select karein.');return;}
+  const r=await fetch('/api/styles/delete',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({slug:v.slice(7)})});
+  if(r.ok){await loadStyles();$('learnmsg').textContent='Custom style delete ho gaya.';}
+}
 async function loadKeys(){
   const r=await fetch('/api/settings');const j=await r.json();
-  for(const k of ['gemini','groq','pexels'])
+  for(const k of ['gemini','groq','pexels','pixabay'])
     $('st-'+k).textContent=j[k]?'✅ lagi hui hai':'(nahi lagi)';
 }
 async function saveKeys(){
-  const payload={gemini:$('key-gemini').value,groq:$('key-groq').value,pexels:$('key-pexels').value};
+  const payload={gemini:$('key-gemini').value,groq:$('key-groq').value,pexels:$('key-pexels').value,pixabay:$('key-pixabay').value};
   const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const j=await r.json();
   $('keymsg').innerHTML='<small>'+(r.ok?'✅ Keys save ho gayin. Ab AI script mode active hai.':'❌ '+j.error)+'</small>';
-  if(r.ok){for(const k of ['gemini','groq','pexels'])$('key-'+k).value='';const dz=$('vodrop');if(dz){['dragover','dragenter'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor='var(--acc2)';}));['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor='';}));dz.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f){const dt=new DataTransfer();dt.items.add(f);$('voiceover').files=dt.files;voiceChosen($('voiceover'));}});}
-loadKeys();}
+  if(r.ok){for(const k of ['gemini','groq','pexels','pixabay'])$('key-'+k).value='';const dz=$('vodrop');if(dz){['dragover','dragenter'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor='var(--acc2)';}));['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor='';}));dz.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f){const dt=new DataTransfer();dt.items.add(f);$('voiceover').files=dt.files;voiceChosen($('voiceover'));}});}
 }
-loadKeys();
+}
+loadKeys();loadStyles();
 async function loadRepo(){
   try{const r=await fetch('/api/github-repo');const j=await r.json();
     if(j.repo)$('ghrepo').value=j.repo;}catch(e){}
@@ -632,6 +723,8 @@ class Handler(BaseHTTPRequestHandler):
             page = HTML.replace("__VERSION__", updater.current_version())
             page = page.replace("__FFMPEG_WARNING__", ffmpeg_warning_html())
             return self._send(200, page, "text/html; charset=utf-8")
+        if path == "/api/styles":
+            return self._send(200, {"styles": cineforge.list_custom_styles()})
         if path == "/api/settings":
             return self._send(200, settings_status())
         if path == "/api/thumb-suggestion":
@@ -685,6 +778,36 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length) or b"{}")
         except Exception:
             return self._send(400, {"error": "invalid JSON"})
+        if path == "/api/learn-style":
+            try:
+                data = base64.b64decode(payload.get("data") or "",
+                                        validate=True)
+            except Exception:
+                return self._send(400, {"error": "Sample video parhi nahi ja saki."})
+            if len(data) > 220_000_000:
+                return self._send(400, {"error": "Sample video bohat bari hai (max ~160 MB). 30s-1min ki clip dein."})
+            name = str(payload.get("name") or "").strip()
+            if not name:
+                return self._send(400, {"error": "Style ka naam likhein."})
+            ext = Path(str(payload.get("filename") or "sample.mp4")).suffix.lower()
+            if ext not in (".mp4", ".mov", ".mkv", ".webm"):
+                return self._send(400, {"error": "Sample video mp4 ya mov ho."})
+            sample_dir = BASE_DIR / "uploads" / "samples"
+            sample_dir.mkdir(parents=True, exist_ok=True)
+            sample_path = sample_dir / f"sample-{uuid.uuid4().hex[:8]}{ext}"
+            sample_path.write_bytes(data)
+            try:
+                profile = cineforge.analyze_sample_video(
+                    sample_path, name,
+                    log=lambda m: print("[style-learn]", m, flush=True))
+                return self._send(200, {"profile": profile})
+            except ValueError as exc:
+                return self._send(400, {"error": str(exc)})
+            except Exception as exc:
+                return self._send(500, {"error": f"Style seekhne mein masla aaya: {exc}"})
+        if path == "/api/styles/delete":
+            ok = cineforge.delete_custom_style(payload.get("slug") or "")
+            return self._send(200, {"ok": ok})
         if path == "/api/settings":
             try:
                 return self._send(200, save_settings(payload))

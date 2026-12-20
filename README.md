@@ -1,9 +1,41 @@
-# Abid Grow More CineForge — Universal HD Video Maker (v3.0.1)
+# Abid Grow More CineForge — Universal HD Video Maker (v1.0.0)
 
 Abid ke liye banaya gaya **free** HD video maker tool.
 
 
-## v3.0 — Universal tool: har qisam ki video
+## v1.0.0 — Nayi shuruaat, advanced level (build 400)
+
+Version numbering dobara **1.0.0** se shuru hai. Purane v3.0.1 se is
+version par aane ke liye **ek dafa manual install** lazmi hai:
+`CineForge-v1.0.0-MANUAL-INSTALL.zip` ko tool ke folder mein extract
+karke saari files replace kar dein (aap ki videos, `.env` keys aur
+outputs mehfooz rahenge, zip mein woh hain hi nahi). Us ke baad
+auto-update hamesha chalega (build number se compare hota hai:
+1.0.1, 1.1.0...).
+
+**Is version mein kya naya hai:**
+- **Asal animation har scene mein:** headline alfaaz slide/pop/typewriter/
+  bounce se aate hain, bullets ek ek karke, charts/counters/dot-grids
+  animate hote hain, picture poori scene slow zoom/pan karti hai.
+- **Captions bottom karaoke:** neeche bold safed text, kaala outline,
+  jo lafz bol raha hai woh peela highlight. Center mein kabhi nahi.
+- **Har scene mein infographic:** chart, stat, map, timeline, quote ya
+  key-points card — khaali scene nahi.
+- **Working avatar:** Abid laptop par typing karta hua, screen par
+  editing timeline chalti hai, status asal pipeline step batata hai.
+- **Do naye styles:** Handwritten Whiteboard (board par likhta text,
+  sketch icons) aur Stick Figure Story (stick figure acting karta hai —
+  chalta, bhaagta, dua karta, girta, jeetta hai).
+- **Sample Video Style Learning:** Advanced mein 30s-1min sample video
+  dein, naam likhein, "Style Seekho" dabayein. Tool pacing, rang,
+  captions aur transitions seekh kar "Mera Style" bana dega.
+- **Pictures ke zyada sources:** Flow import folder (`uploads/flow`),
+  Pexels/Pixabay stock (Pixabay free key: pixabay.com/api/docs),
+  Wikimedia/Openverse free photos, Gemini AI pictures (apni Gemini
+  key se), illustrated panels aakhri hal. Google Flow ka API nahi hai,
+  is liye Flow ki images folder mein daal dein, tool khud use karega.
+
+## Universal tool: har qisam ki video
 
 Ab tool sirf teen styles tak mehdood nahi. **Auto** style rakhein to tool
 script parh kar khud style choose kar lega. Styles: News/Politics,
@@ -311,7 +343,7 @@ Key sirf aap ke laptop ki local `.env` file mein save hoti hai. Kahin bheji nahi
 
 ---
 
-**Abid Grow More CineForge v2.2.2** — free resources par, aap ke apne laptop par. 🚀
+**Abid Grow More CineForge v1.0.0** — free resources par, aap ke apne laptop par. 🚀
 
 ---
 

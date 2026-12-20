@@ -22,7 +22,7 @@ APP_NAME = "Abid Grow More CineForge"
 
 
 def build_update(version, file_paths, out_path, notes="", include_avatar=False,
-                 base_dir=None):
+                 base_dir=None, build=0):
     base = Path(base_dir or BASE_DIR)
     entries = []
     for raw in file_paths:
@@ -36,7 +36,8 @@ def build_update(version, file_paths, out_path, notes="", include_avatar=False,
     if any(e["path"] == "assets/avatar.png" for e in entries) and not include_avatar:
         raise SystemExit("avatar.png shamil hai lekin --include-avatar nahi diya. "
                          "Avatar badalna hai to flag lazmi dein.")
-    manifest = {"app": APP_NAME, "version": version, "notes": notes,
+    manifest = {"app": APP_NAME, "version": version, "build": int(build or 0),
+                "notes": notes,
                 "include_avatar": bool(include_avatar), "files": entries}
     out = Path(out_path)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -70,12 +71,14 @@ def main():
                         help="changed files, tool folder ke hisaab se (masalan app.py README.md)")
     parser.add_argument("--notes", default="", help="is update mein kya change hai")
     parser.add_argument("--out", default=None, help="output zip ka naam")
+    parser.add_argument("--build", type=int, default=0,
+                        help="monotonic build number (version reset ke baad)")
     parser.add_argument("--include-avatar", action="store_true",
                         help="sirf tab dein jab avatar bhi badalna ho")
     args = parser.parse_args()
     out = args.out or f"CineForge-Update-v{args.version}.zip"
     path, manifest = build_update(args.version, args.files, out, args.notes,
-                                  args.include_avatar)
+                                  args.include_avatar, build=args.build)
     print(f"Update package tayyar: {path} "
           f"({path.stat().st_size / 1024:.0f} KB, v{manifest['version']}, "
           f"{len(manifest['files'])} files)")

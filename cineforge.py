@@ -438,12 +438,16 @@ PRESETS = {
     "finance": {"label": "Finance / Business"},
     "health": {"label": "Health / Wellness"},
     "story": {"label": "Story / Motivation"},
+    "whiteboard": {"label": "Handwritten Whiteboard"},
+    "stick": {"label": "Stick Figure Story"},
 }
 PRESET_ALIASES = {"faith": "bible", "bible-faith": "bible", "listicle": "warning",
                   "us-politics": "politics", "news": "politics",
                   "history": "documentary", "business": "finance",
                   "money": "finance", "wellness": "health",
-                  "motivation": "story", "": "auto"}
+                  "motivation": "story", "handwritten": "whiteboard",
+                  "white-board": "whiteboard", "stick-figure": "stick",
+                  "stickfigure": "stick", "": "auto"}
 
 # Universal style themes: rang + typography har style ki pehchan.
 STYLE_THEMES = {
@@ -455,14 +459,20 @@ STYLE_THEMES = {
     "bible":       {"accent": (196, 30, 42),  "kicker": "TODAY'S PROMISE", "font": "hand"},
     "warning":     {"accent": (196, 30, 42),  "kicker": "A BIBLICAL WARNING", "font": "condensed"},
     "politics":    {"accent": (196, 30, 42),  "kicker": "WASHINGTON, D.C.", "font": "serif"},
+    "whiteboard":  {"accent": (24, 42, 92),   "kicker": "LET'S DRAW IT", "font": "hand"},
+    "stick":       {"accent": (196, 30, 42),  "kicker": "THE STORY", "font": "sans"},
 }
 
 def normalize_preset(value):
-    v = str(value or "auto").strip().lower().replace("_", "-").replace(" ", "-")
+    raw = str(value or "auto").strip().lower()
+    if raw.startswith("custom:"):
+        return "custom:" + re.sub(r"[^a-z0-9-]", "-", raw[7:]).strip("-")
+    v = raw.replace("_", "-").replace(" ", "-")
     v = PRESET_ALIASES.get(v, v)
     if v not in PRESETS:
         raise ValueError("Style sirf auto, general, bible, warning, politics, "
-                         "documentary, finance, health ya story ho sakta hai.")
+                         "documentary, finance, health, story, whiteboard "
+                         "ya stick ho sakta hai.")
     return v
 
 _STYLE_KEYWORDS = [
@@ -774,6 +784,15 @@ def enrich_scenes(scenes, preset, topic):
             if stat:
                 s["big_number"] = stat
                 s["data_type"] = "big_stat"
+            else:
+                # har scene mein visual element lazmi (quote/timeline/map)
+                low2 = text.lower()
+                if re.search(r"\b(map|states|across|nationwide|journey|road)\b", low2):
+                    s["data_type"] = "map"
+                elif re.search(r"\b(first|then|next|finally|years|history|began)\b", low2):
+                    s["data_type"] = "timeline"
+                else:
+                    s["data_type"] = ["quote", "timeline", "quote", "map"][i % 4]
         # universal visual plan (AI brain fields, rule engine se bhare)
         theme = STYLE_THEMES.get(preset, STYLE_THEMES["general"])
         if preset not in ("bible", "warning", "politics"):
@@ -1274,12 +1293,26 @@ def gradient_image(w, h, color, variant=0):
 
 
 def cover_crop(img, w, h):
+    return _cover_zoom(img, w, h, 1.0, 0.0)
+
+
+def _ease(t):
+    t = max(0.0, min(1.0, t))
+    return 1 - (1 - t) ** 3
+
+
+def _cover_zoom(img, w, h, zoom=1.0, pan=0.0):
+    """Cover crop + slow zoom/pan. zoom 1.0-1.12, pan -1..1.
+    Focus center se thoda upar (chehray/subject safe), edges kabhi
+    khaali nahi — picture hamesha poora frame bharti hai."""
     img = img.convert("RGB")
-    scale = max(w / img.width, h / img.height)
-    img = img.resize((math.ceil(img.width * scale), math.ceil(img.height * scale)),
-                     Image.LANCZOS)
-    x = (img.width - w) // 2
-    y = (img.height - h) // 2
+    scale = max(w / img.width, h / img.height) * max(1.0, zoom)
+    img = img.resize((math.ceil(img.width * scale),
+                      math.ceil(img.height * scale)), Image.LANCZOS)
+    max_x, max_y = img.width - w, img.height - h
+    x = int(max_x * (0.5 + 0.32 * max(-1.0, min(1.0, pan))))
+    y = int(max_y * 0.42)
+    x = max(0, min(max_x, x)); y = max(0, min(max_y, y))
     return img.crop((x, y, x + w, y + h))
 
 
@@ -1290,13 +1323,32 @@ def darken(img, alpha=120):
 
 
 
-def _kinetic_words(text, progress):
-    """Headline alfaaz staggered reveal: progress par kitne alfaaz dikhein."""
+def _kinetic_words(text, progress, mode=0):
+    """Premiere-style kinetic typography, har scene mode badalta hai:
+    0 word-stagger, 1 pop (words tez), 2 typewriter (chars),
+    3 tracking (words dheere), 4 bounce (words + y bounce caller par)."""
     words = (text or "").split()
     if progress >= 1 or not words:
         return text
-    shown = max(1, int(math.ceil(len(words) * progress)))
+    if mode == 2:
+        chars = max(1, int(len(text) * progress))
+        return text[:chars]
+    speed = {0: 1.0, 1: 1.5, 3: 0.8, 4: 1.2}.get(mode, 1.0)
+    shown = max(1, int(math.ceil(len(words) * min(1.0, progress * speed))))
     return " ".join(words[:shown])
+
+
+def _headline_offset(index, progress):
+    """Kinetic mode ke hisaab se headline slide/bounce offset."""
+    mode = index % 5
+    e = _ease(progress)
+    if mode == 1:      # pop: neeche se scale-feel rise
+        return 0, int((1 - e) * 46)
+    if mode == 4:      # bounce
+        return 0, int(abs(math.sin(progress * math.pi * 2)) * -26 * (1 - progress))
+    if mode == 3:      # tracking expand feel: halka right drift
+        return int((1 - e) * 40), 0
+    return int((1 - e) * -36), 0   # slide
 
 def _particles(img, seed=0, count=70):
     """Faith/story ke liye narm dust/particle overlay."""
@@ -1310,7 +1362,7 @@ def _particles(img, seed=0, count=70):
     return img
 
 def _draw_universal_scene(scene, index, total, topic, channel, preset,
-                          ref_image=None, reveal=2, progress=1.0):
+                          ref_image=None, reveal=2, progress=1.0, zoom_t=1.0):
     """Universal full-bleed picture scene: gradient, kicker chip, bara
     headline, key points / lower-third, chart-map-quote overlay card.
     Documentary/Finance/Health/Story/General sab isi engine par,
@@ -1320,15 +1372,17 @@ def _draw_universal_scene(scene, index, total, topic, channel, preset,
     accent = theme["accent"]
     picture = ref_image or scene.get("picture") or ""
     img = None
+    _zoom = 1.0 + 0.11 * _ease(zoom_t)
+    _pan = (-0.8 + 1.6 * _ease(zoom_t)) * (1 if index % 2 == 0 else -1)
     if picture and Path(picture).exists():
         try:
-            img = cover_crop(Image.open(picture), W, H)
+            img = _cover_zoom(Image.open(picture), W, H, _zoom, _pan)
         except Exception:
             img = None
     if img is None:
         raw = _load_panel(scene.get("panel") or
                           _choose_panel(scene, preset, index))
-        img = cover_crop(raw, W, H) if raw is not None else \
+        img = _cover_zoom(raw, W, H, _zoom, _pan) if raw is not None else \
             gradient_image(W, H, accent, variant=index)
     # cinematic gradients: left + bottom
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -1361,19 +1415,18 @@ def _draw_universal_scene(scene, index, total, topic, channel, preset,
         draw.text((W - 72 - draw.textlength(name.upper(), font=nf), 140),
                   name.upper()[:36], font=nf, fill=(255, 255, 255))
     # headline lower-left, bara aur saaf
-    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress)
-    has_overlay = reveal >= 1 and (
-        scene.get("vote") or scene.get("data_type") in
-        ("house_dots", "senate_dots", "vote_bars", "big_stat", "map",
-         "clock", "document", "timeline", "quote") or
-        scene.get("visual_type") in ("chart", "map", "quote"))
+    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress, index % 5)
+    # HAR scene mein infographic/visual card — kabhi sirf photo+headline nahi
+    has_overlay = reveal >= 1
     head_w = 980 if has_overlay else 1500
     fnt, lines = _fit_font(draw, headline, head_w, 330, theme["font"], 96,
                            min_size=50)
     y = H - 150 - len(lines[:3]) * int(fnt.size * 1.16) - 190
-    draw.rectangle([72, y - 26, 72 + 120, y - 14], fill=accent + (255,))
+    slide, dy = _headline_offset(index, progress)
+    draw.rectangle([72 + slide, y - 26 + dy, 72 + 120 + slide, y - 14 + dy],
+                   fill=accent + (255,))
     for line in lines[:3]:
-        draw.text((72, y), line, font=fnt, fill=(255, 255, 255),
+        draw.text((72 + slide, y + dy), line, font=fnt, fill=(255, 255, 255),
                   stroke_width=2, stroke_fill=(0, 0, 0))
         y += int(fnt.size * 1.16)
     # key points / lower-third build-in (reveal>=1)
@@ -1381,12 +1434,18 @@ def _draw_universal_scene(scene, index, total, topic, channel, preset,
         points = [b for b in scene.get("bullets", []) if b][:3] or \
             _key_points(scene.get("narration", ""), headline)
         py = y + 18
-        for point in points[:2]:
-            draw.ellipse([78, py + 13, 96, py + 31], fill=accent + (255,))
+        for bi, point in enumerate(points[:2]):
+            bp = _ease((progress - 0.35 - bi * 0.22) / 0.3)
+            if bp <= 0:
+                py += 58
+                continue
+            bx = int((1 - bp) * -70)
+            draw.ellipse([78 + bx, py + 13, 96 + bx, py + 31],
+                         fill=accent + (255,))
             pf, plines = _fit_font(draw, str(point), head_w - 60, 60,
                                    "sans", 42, min_size=32, bold=False)
             for line in plines[:1]:
-                draw.text((116, py), line, font=pf, fill=(240, 242, 248))
+                draw.text((116 + bx, py), line, font=pf, fill=(240, 242, 248))
             py += 58
         lower = str(scene.get("lower_third") or
                     scene.get("portrait_name") or "").strip()
@@ -1401,11 +1460,14 @@ def _draw_universal_scene(scene, index, total, topic, channel, preset,
                       fill=(18, 18, 20))
     # overlay card right (chart/map/quote) — sirf asal data par
     if has_overlay:
-        card = (1130, 210, 1848, 760)
+        card_slide = int((1 - _ease(progress)) * 110)
+        card = (1130 + card_slide, 210, 1848 + card_slide, 760)
         draw.rounded_rectangle(card, radius=22, fill=(255, 255, 255, 246),
                                outline=(60, 60, 66), width=3)
         inner = (card[0] + 38, card[1] + 32, card[2] - 38, card[3] - 26)
-        dtype = scene.get("data_type") or scene.get("visual_type")
+        dtype = scene.get("data_type") or scene.get("visual_type") or "quote"
+        if dtype == "photo":
+            dtype = "quote"
         pair = _vote_pair(topic, scene)
         if dtype in ("house_dots", "senate_dots", "vote_bars", "chart") and pair:
             if dtype == "senate_dots" or (scene.get("vote") or {}).get(
@@ -1439,18 +1501,25 @@ def _draw_universal_scene(scene, index, total, topic, channel, preset,
     _progress(draw, W, H, index, total, accent)
     return img
 
-def draw_scene_card(scene, index, total, topic, channel, color, ref_image=None, preset="general", reveal=2, progress=1.0):
-    """1920x1080 scene card. Preset ke hisaab se layout badalta hai."""
+def draw_scene_card(scene, index, total, topic, channel, color, ref_image=None, preset="general", reveal=2, progress=1.0, zoom_t=1.0):
+    """1920x1080 scene card. progress = animation (text/chart build-in),
+    zoom_t = poori scene par picture ka slow zoom/pan (0..1)."""
     if preset == "bible":
-        return _draw_bible_scene(scene, index, total, topic, channel, ref_image, progress)
+        return _draw_bible_scene(scene, index, total, topic, channel, ref_image, progress, zoom_t)
     if preset == "warning":
-        return _draw_warning_scene(scene, index, total, topic, channel, ref_image, progress)
+        return _draw_warning_scene(scene, index, total, topic, channel, ref_image, progress, zoom_t)
     if preset == "politics":
-        return _draw_politics_scene(scene, index, total, topic, channel, ref_image, reveal=reveal, progress=progress)
+        return _draw_politics_scene(scene, index, total, topic, channel, ref_image, reveal=reveal, progress=progress, zoom_t=zoom_t)
+    if preset == "whiteboard":
+        return _draw_whiteboard_scene(scene, index, total, topic, channel,
+                                      ref_image, progress, zoom_t)
+    if preset == "stick":
+        return _draw_stick_scene(scene, index, total, topic, channel,
+                                 ref_image, progress, zoom_t)
     if preset in ("general", "documentary", "finance", "health", "story"):
         return _draw_universal_scene(scene, index, total, topic, channel,
                                      preset, ref_image, reveal=reveal,
-                                     progress=progress)
+                                     progress=progress, zoom_t=zoom_t)
     W, H = 1920, 1080
     if ref_image:
         img = darken(cover_crop(Image.open(ref_image), W, H), 105)
@@ -1641,18 +1710,20 @@ def _progress(draw, W, H, index, total, color):
     draw.rectangle([0, H - 10, int(W * (index + 1) / max(total, 1)), H], fill=color + (255,))
 
 
-def _draw_bible_scene(scene, index, total, topic, channel, ref_image=None, progress=1.0):
+def _draw_bible_scene(scene, index, total, topic, channel, ref_image=None, progress=1.0, zoom_t=1.0):
     """Full-bleed AI panel + parchment text card + character sprite.
     Har scene panel badalta hai, frame bhara hua, placeholder kuch nahi."""
     W, H = 1920, 1080
     panel = None
+    _zoom = 1.0 + 0.11 * _ease(zoom_t)
+    _pan = (-0.8 + 1.6 * _ease(zoom_t)) * (1 if index % 2 == 0 else -1)
     if ref_image:
-        panel = cover_crop(Image.open(ref_image), W, H)
+        panel = _cover_zoom(Image.open(ref_image), W, H, _zoom, _pan)
     else:
         raw = _load_panel(scene.get("panel") or
                           _choose_panel(scene, "bible", index))
         if raw is not None:
-            panel = cover_crop(raw, W, H)
+            panel = _cover_zoom(raw, W, H, _zoom, _pan)
     img = panel if panel is not None else _parchment(W, H)
     # left soft dark wash taake text card saaf parha jaye
     wash = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -1671,11 +1742,12 @@ def _draw_bible_scene(scene, index, total, topic, channel, ref_image=None, progr
     draw.text((x, 140), (scene.get("kicker") or "TODAY'S PROMISE")[:40],
               font=font_style(36, "condensed"), fill=red)
     draw.rectangle([x, 196, x + 190, 207], fill=red + (255,))
-    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress)
+    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress, index % 5)
     fnt, lines = _fit_font(draw, headline, 800, 430, "hand", 104, min_size=52)
     y = 238
+    slide = int((1 - _ease(progress)) * -36)
     for line in lines[:4]:
-        draw.text((x, y), line, font=fnt, fill=navy)
+        draw.text((x + slide, y), line, font=fnt, fill=navy)
         y += int(fnt.size * 1.16)
     ref = scene.get("reference") or ""
     if ref:
@@ -1689,16 +1761,34 @@ def _draw_bible_scene(scene, index, total, topic, channel, ref_image=None, progr
     y = max(y + 30, 640)
     points = [b for b in scene.get("bullets", []) if b][:3] or \
         _key_points(scene.get("narration", ""), headline)
-    for b in points:
-        draw.ellipse([x + 4, y + 16, x + 26, y + 38], fill=red + (255,))
+    for bi, b in enumerate(points):
+        bp = _ease((progress - 0.3 - bi * 0.2) / 0.3)
+        if bp <= 0:
+            y += 92
+            continue
+        bx = int((1 - bp) * -60)
+        draw.ellipse([x + 4 + bx, y + 16, x + 26 + bx, y + 38], fill=red + (255,))
         bf, blines = _fit_font(draw, str(b), 760, 92, "sans", 46,
                                min_size=34, bold=False)
         for line in blines[:2]:
-            draw.text((x + 50, y), line, font=bf, fill=(52, 44, 34))
+            draw.text((x + 50 + bx, y), line, font=bf, fill=(52, 44, 34))
             y += int(bf.size * 1.18)
         y += 20
-        if y > 920:
+        if y > 800:
             break
+    # key-line strip: highlight sweep ke saath animated infographic element
+    sentences = _split_sentences(scene.get("narration", ""))
+    key_line = _shorten_phrase(sentences[0] if sentences else headline,
+                               max_words=12, min_words=4)
+    strip_y = 892
+    draw.rounded_rectangle([x, strip_y, 950, strip_y + 72], radius=16,
+                           fill=(24, 42, 92, 255))
+    draw.rounded_rectangle([x, strip_y, x + int(826 * _ease(progress)),
+                            strip_y + 72], radius=16, fill=(196, 30, 42, 255))
+    kf2, klines = _fit_font(draw, key_line, 780, 56, "sans", 36,
+                            min_size=28, bold=True)
+    draw.text((x + 28, strip_y + 14), klines[0] if klines else key_line,
+              font=kf2, fill=(255, 255, 255))
     # character sprite right side, panel ke upar (har doosray scene mein
     # worried/robed alternate taake monotony na ho)
     sprite = "robed" if index % 2 == 0 else "worried"
@@ -1720,15 +1810,17 @@ def _draw_bible_scene(scene, index, total, topic, channel, ref_image=None, progr
     return img
 
 
-def _draw_warning_scene(scene, index, total, topic, channel, ref_image=None, progress=1.0):
+def _draw_warning_scene(scene, index, total, topic, channel, ref_image=None, progress=1.0, zoom_t=1.0):
     """Dark panel background + beige text card + red-robed/worried sprites."""
     W, H = 1920, 1080
+    _zoom = 1.0 + 0.11 * _ease(zoom_t)
+    _pan = (-0.8 + 1.6 * _ease(zoom_t)) * (1 if index % 2 == 0 else -1)
     if ref_image:
-        img = darken(cover_crop(Image.open(ref_image), W, H), 70)
+        img = darken(_cover_zoom(Image.open(ref_image), W, H, _zoom, _pan), 70)
     else:
         raw = _load_panel(scene.get("panel") or
                           _choose_panel(scene, "warning", index))
-        img = darken(cover_crop(raw, W, H), 78) if raw is not None else \
+        img = darken(_cover_zoom(raw, W, H, _zoom, _pan), 78) if raw is not None else \
             _parchment(W, H, base=(238, 228, 205), edge=(205, 188, 152))
     draw = ImageDraw.Draw(img, "RGBA")
     ink, red = (52, 42, 34), (196, 30, 42)
@@ -1741,12 +1833,13 @@ def _draw_warning_scene(scene, index, total, topic, channel, ref_image=None, pro
     draw.rectangle([x, 140, x + draw.textlength(kicker, font=kf) + 56, 208],
                    fill=red + (255,))
     draw.text((x + 28, 154), kicker, font=kf, fill=(255, 255, 255))
-    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress)
+    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress, index % 5)
     fnt, lines = _fit_font(draw, headline.upper(), 920, 420, "condensed",
                            104, min_size=52)
     y = 246
+    slide = int((1 - _ease(progress)) * -36)
     for line in lines[:4]:
-        draw.text((x, y), line, font=fnt, fill=ink)
+        draw.text((x + slide, y), line, font=fnt, fill=ink)
         y += int(fnt.size * 1.13)
     ref = scene.get("reference") or ""
     if ref:
@@ -1755,16 +1848,33 @@ def _draw_warning_scene(scene, index, total, topic, channel, ref_image=None, pro
     y = max(y + 26, 660)
     points = [b for b in scene.get("bullets", []) if b][:3] or \
         _key_points(scene.get("narration", ""), headline)
-    for b in points:
-        draw.text((x, y), "✕", font=font_style(46, "sans"), fill=red)
+    for bi, b in enumerate(points):
+        bp = _ease((progress - 0.3 - bi * 0.2) / 0.3)
+        if bp <= 0:
+            y += 92
+            continue
+        bx = int((1 - bp) * -60)
+        draw.text((x + bx, y), "✕", font=font_style(46, "sans"), fill=red)
         bf, blines = _fit_font(draw, str(b), 850, 92, "sans", 46,
                                min_size=34, bold=False)
         for line in blines[:2]:
-            draw.text((x + 62, y + 2), line, font=bf, fill=ink)
+            draw.text((x + 62 + bx, y + 2), line, font=bf, fill=ink)
             y += int(bf.size * 1.18)
         y += 20
-        if y > 920:
+        if y > 800:
             break
+    sentences = _split_sentences(scene.get("narration", ""))
+    key_line = _shorten_phrase(sentences[0] if sentences else headline,
+                               max_words=12, min_words=4)
+    strip_y = 892
+    draw.rounded_rectangle([x, strip_y, 1060, strip_y + 72], radius=16,
+                           fill=(52, 42, 34, 255))
+    draw.rounded_rectangle([x, strip_y, x + int(936 * _ease(progress)),
+                            strip_y + 72], radius=16, fill=(196, 30, 42, 255))
+    kf2, klines = _fit_font(draw, key_line, 880, 56, "sans", 36,
+                            min_size=28, bold=True)
+    draw.text((x + 28, strip_y + 14), klines[0] if klines else key_line,
+              font=kf2, fill=(255, 255, 255))
     # characters right side
     if not _paste_sprite(img, "red_robed", 1620, 1050, 830, 1):
         _stick_figure(ImageDraw.Draw(img, "RGBA"), 1620, 560, s=1.2,
@@ -2110,7 +2220,7 @@ def _quote_card(draw, box, scene, progress=1.0):
         draw.text((x0 + 44, y), line, font=fnt, fill=(18, 18, 20))
         y += int(fnt.size * 1.22)
 
-def _key_points_box(img, box, scene, dark=False):
+def _key_points_box(img, box, scene, dark=False, progress=1.0):
     x0, y0, x1, y1 = box
     draw = ImageDraw.Draw(img, "RGBA")
     bg = (24, 30, 48, 235) if dark else (255, 255, 255, 242)
@@ -2121,12 +2231,18 @@ def _key_points_box(img, box, scene, dark=False):
     points = [b for b in scene.get("bullets", []) if b][:3] or \
         _key_points(scene.get("narration", ""), scene.get("headline", ""))
     y = y0 + 84
-    for point in points:
-        draw.ellipse([x0 + 36, y + 14, x0 + 54, y + 32], fill=(196, 30, 42, 255))
+    for bi, point in enumerate(points):
+        bp = _ease((progress - 0.25 - bi * 0.2) / 0.3)
+        if bp <= 0:
+            y += 104
+            continue
+        bx = int((1 - bp) * -56)
+        draw.ellipse([x0 + 36 + bx, y + 14, x0 + 54 + bx, y + 32],
+                     fill=(196, 30, 42, 255))
         fnt, lines = _fit_font(draw, str(point), x1 - x0 - 130, 86, "sans", 40,
                                min_size=30, bold=False)
         for line in lines[:2]:
-            draw.text((x0 + 76, y), line, font=fnt, fill=fg)
+            draw.text((x0 + 76 + bx, y), line, font=fnt, fill=fg)
             y += int(fnt.size * 1.18)
         y += 18
         if y > y1 - 60:
@@ -2162,7 +2278,7 @@ def _capitol_panel(w, h):
 
 
 def _draw_politics_scene(scene, index, total, topic, channel, ref_image=None,
-                         reveal=2, progress=1.0):
+                         reveal=2, progress=1.0, zoom_t=1.0):
     """Editorial slide, frame bhara hua: headline upar, bara AI panel
     left (caption bar ke saath), right column mein infographic card +
     key points. reveal 0 = headline+panel+key points (foran bhara frame),
@@ -2191,8 +2307,9 @@ def _draw_politics_scene(scene, index, total, topic, channel, ref_image=None,
     kf = font_style(38, "condensed")
     draw.rectangle([80, 98, 94, 142], fill=red + (255,))
     _tracked_text(draw, (114, 100), kicker, kf, red, tracking=5)
-    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress)
-    y = _highlight_headline(draw, headline, 80, 162, 1760,
+    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic, progress, index % 5)
+    y = _highlight_headline(draw, headline,
+                            80 + int((1 - _ease(progress)) * -36), 162, 1760,
                             scene.get("highlight", ""), progress)
     draw.rectangle([80, y + 12, W - 80, y + 15], fill=ink + (255,))
     draw.rectangle([80, y + 22, W - 80, y + 24], fill=ink + (160,))
@@ -2201,15 +2318,17 @@ def _draw_politics_scene(scene, index, total, topic, channel, ref_image=None,
     # left: bara panel + caption bar (frame ka sab se bara hissa)
     frame = (80, top, 1010, bottom - 58)
     panel_name = scene.get("panel") or _choose_panel(scene, "politics", index)
+    _zoom = 1.0 + 0.12 * _ease(zoom_t)
+    _pan = (-0.8 + 1.6 * _ease(zoom_t)) * (1 if index % 2 == 0 else -1)
     if ref_image:
-        panel = cover_crop(Image.open(ref_image), frame[2] - frame[0],
-                           frame[3] - frame[1])
+        panel = _cover_zoom(Image.open(ref_image), frame[2] - frame[0],
+                            frame[3] - frame[1], _zoom, _pan)
         caption = str(scene.get("photo_caption") or
                       PANEL_CAPTIONS.get(panel_name, "WASHINGTON, D.C.")).upper()
     else:
         raw = _load_panel(panel_name)
-        panel = cover_crop(raw, frame[2] - frame[0],
-                           frame[3] - frame[1]) if raw is not None else \
+        panel = _cover_zoom(raw, frame[2] - frame[0],
+                            frame[3] - frame[1], _zoom, _pan) if raw is not None else \
             _capitol_panel(frame[2] - frame[0], frame[3] - frame[1])
         caption = PANEL_CAPTIONS.get(panel_name, "WASHINGTON, D.C.")
     img.paste(panel, (frame[0], frame[1]))
@@ -2286,10 +2405,390 @@ def _draw_politics_scene(scene, index, total, topic, channel, ref_image=None,
     else:
         # pehla sub-frame bhi bhara hua: key points poori right column
         kp_box = (right[0], top, right[2], bottom)
-    img = _key_points_box(img, kp_box, scene)
+    img = _key_points_box(img, kp_box, scene, progress=progress)
     draw = ImageDraw.Draw(img, "RGBA")
     _progress(draw, W, H, index, total, red)
     return img
+
+
+# ------------------------------------------- whiteboard + stick figure
+def _sketch_line(draw, pts, progress, fill=(40, 40, 48), width=7):
+    """Line-art draw-on: polyline progress ke hisaab se banti hai."""
+    if len(pts) < 2 or progress <= 0:
+        return
+    segs = []
+    total = 0.0
+    for a, b in zip(pts, pts[1:]):
+        ln = math.hypot(b[0] - a[0], b[1] - a[1])
+        segs.append(ln); total += ln
+    budget = total * min(1.0, progress)
+    for (a, b), ln in zip(zip(pts, pts[1:]), segs):
+        if budget <= 0:
+            break
+        frac = min(1.0, budget / ln) if ln else 1.0
+        end = (a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac)
+        draw.line([a, end], fill=fill, width=width, joint="curve")
+        budget -= ln
+
+
+def _sketch_icon(draw, kind, cx, cy, size, progress, color=(40, 40, 48)):
+    """Hand-drawn icons: sun/heart/book/house/arrow/check/cross."""
+    r = size / 2
+    if kind == "sun":
+        pts = [(cx + r * 0.55 * math.cos(a), cy + r * 0.55 * math.sin(a))
+               for a in [i * math.pi / 10 for i in range(21)]]
+        _sketch_line(draw, pts, progress, color, 7)
+        for i in range(8):
+            a = i * math.pi / 4
+            _sketch_line(draw, [(cx + r * 0.72 * math.cos(a), cy + r * 0.72 * math.sin(a)),
+                                (cx + r * math.cos(a), cy + r * math.sin(a))],
+                         progress, color, 7)
+    elif kind == "heart":
+        pts = []
+        for i in range(41):
+            t = i / 40 * 2 * math.pi
+            x = 16 * math.sin(t) ** 3
+            y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
+            pts.append((cx + x * r / 17, cy - y * r / 17))
+        _sketch_line(draw, pts, progress, (196, 30, 42), 8)
+    elif kind == "book":
+        _sketch_line(draw, [(cx - r, cy - r * 0.7), (cx, cy - r * 0.45),
+                            (cx + r, cy - r * 0.7), (cx + r, cy + r * 0.7),
+                            (cx, cy + r * 0.45), (cx - r, cy + r * 0.7),
+                            (cx - r, cy - r * 0.7)], progress, color, 7)
+        _sketch_line(draw, [(cx, cy - r * 0.45), (cx, cy + r * 0.45)],
+                     progress, color, 6)
+    elif kind == "house":
+        _sketch_line(draw, [(cx - r, cy), (cx, cy - r), (cx + r, cy),
+                            (cx + r * 0.8, cy), (cx + r * 0.8, cy + r * 0.8),
+                            (cx - r * 0.8, cy + r * 0.8), (cx - r * 0.8, cy),
+                            (cx - r, cy)], progress, color, 7)
+        _sketch_line(draw, [(cx - r * 0.25, cy + r * 0.8), (cx - r * 0.25, cy + r * 0.15),
+                            (cx + r * 0.25, cy + r * 0.15), (cx + r * 0.25, cy + r * 0.8)],
+                     progress, color, 6)
+    elif kind == "check":
+        _sketch_line(draw, [(cx - r, cy), (cx - r * 0.25, cy + r * 0.7),
+                            (cx + r, cy - r * 0.8)], progress, (22, 140, 66), 12)
+    elif kind == "cross":
+        _sketch_line(draw, [(cx - r * 0.7, cy - r * 0.7), (cx + r * 0.7, cy + r * 0.7)],
+                     progress, (196, 30, 42), 11)
+        _sketch_line(draw, [(cx + r * 0.7, cy - r * 0.7), (cx - r * 0.7, cy + r * 0.7)],
+                     progress, (196, 30, 42), 11)
+    else:  # arrow
+        _sketch_line(draw, [(cx - r, cy + r * 0.6), (cx - r * 0.2, cy - r * 0.1),
+                            (cx + r * 0.45, cy + r * 0.25), (cx + r, cy - r * 0.7)],
+                     progress, (196, 30, 42), 9)
+        _sketch_line(draw, [(cx + r * 0.45, cy - r * 0.72), (cx + r, cy - r * 0.7),
+                            (cx + r * 0.95, cy - r * 0.1)], progress, (196, 30, 42), 9)
+
+
+def _icon_for(scene, index):
+    text = (scene.get("narration", "") + " " + scene.get("headline", "")).lower()
+    for kind, pat in [("heart", r"love|heart|mercy|compassion"),
+                      ("book", r"bible|scripture|verse|word|book|read"),
+                      ("house", r"home|house|family|church|funeral"),
+                      ("sun", r"morning|light|hope|new day|sunrise|dawn"),
+                      ("cross", r"never|danger|warning|sin|mistake|stop"),
+                      ("check", r"right|blessing|promise|answer|yes|success")]:
+        if re.search(pat, text):
+            return kind
+    return ["arrow", "sun", "check", "heart"][index % 4]
+
+
+def _draw_whiteboard_scene(scene, index, total, topic, channel,
+                           ref_image=None, progress=1.0, zoom_t=1.0):
+    """Handwritten whiteboard: cream board, text stroke-by-stroke draw-on
+    (mask reveal), marker underline sweep, sketch icon draw-in,
+    hand-font bullets with check marks. Reference faith look."""
+    W, H = 1920, 1080
+    img = Image.new("RGB", (W, H), (252, 250, 242))
+    draw = ImageDraw.Draw(img, "RGBA")
+    for gx in range(60, W, 60):
+        for gy in range(60, H, 60):
+            draw.ellipse([gx - 2, gy - 2, gx + 2, gy + 2], fill=(226, 222, 208))
+    draw.rectangle([26, 26, W - 26, H - 26], outline=(120, 116, 104), width=4)
+    ink, red, navy = (36, 36, 44), (196, 30, 42), (24, 42, 92)
+    kicker = (scene.get("kicker") or "LET'S DRAW IT").upper()[:40]
+    draw.text((90, 64), kicker, font=font_style(38, "hand"), fill=red)
+    counter = f"{index + 1:02d} / {total:02d}"
+    draw.text((W - 220, 64), counter, font=font_style(34, "hand"), fill=ink)
+    # headline draw-on: overlay par likho, mask width progress se khule
+    headline = scene.get("headline") or scene.get("title") or topic
+    fnt, lines = _fit_font(draw, headline, 1180, 400, "hand", 118, min_size=58)
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    y = 150
+    for line in lines[:3]:
+        od.text((90, y), line, font=fnt, fill=navy + (255,))
+        y += int(fnt.size * 1.18)
+    reveal_w = int(90 + 1250 * _ease(progress / 0.85))
+    img.paste(overlay.crop((0, 0, max(0, reveal_w), H)), (0, 0),
+              overlay.crop((0, 0, max(0, reveal_w), H)))
+    draw = ImageDraw.Draw(img, "RGBA")
+    # marker underline sweep
+    uw = int(760 * _ease((progress - 0.35) / 0.4))
+    if uw > 0:
+        draw.line([(96, y + 18), (96 + uw, y + 10)], fill=(252, 220, 90), width=22)
+        draw.line([(96, y + 16), (96 + uw, y + 8)], fill=red, width=7)
+    # sketch icon right, draw-in
+    icon_p = _ease((progress - 0.25) / 0.6)
+    _sketch_icon(draw, _icon_for(scene, index), 1580, 330, 380, icon_p)
+    draw.ellipse([1390, 140, 1770, 520], outline=(200, 196, 182), width=4)
+    # reference / big number hand style
+    ref = scene.get("reference") or scene.get("big_number") or ""
+    if ref:
+        rf = font_style(64, "hand")
+        draw.text((1420 - draw.textlength(str(ref), font=rf) / 2 + 160, 560),
+                  str(ref), font=rf, fill=red)
+    # bullets hand font, check draw-in, stagger
+    points = [b for b in scene.get("bullets", []) if b][:3] or \
+        _key_points(scene.get("narration", ""), headline)
+    by = max(y + 90, 620)
+    for bi, point in enumerate(points):
+        bp = _ease((progress - 0.45 - bi * 0.16) / 0.3)
+        if bp <= 0:
+            by += 96
+            continue
+        _sketch_icon(draw, "check", 128, by + 30, 56, bp)
+        bf, blines = _fit_font(draw, str(point), 1120, 84, "hand", 56,
+                               min_size=38, bold=False)
+        draw.text((180, by), blines[0] if blines else str(point),
+                  font=bf, fill=ink)
+        by += 96
+        if by > 930:
+            break
+    # chhota stick figure neeche right, point karta hua (halki harkat)
+    bob = int(math.sin(zoom_t * math.pi * 6) * 6)
+    _stick_figure(draw, 1700, 880 + bob, s=0.85, pose="point", color=ink)
+    name = _display_channel(channel)
+    if name:
+        draw.text((90, H - 84), name, font=font_style(36, "hand"), fill=(110, 106, 96))
+    _progress(draw, W, H, index, total, red)
+    return img
+
+
+def _stick_action(scene):
+    text = (scene.get("narration", "") + " " + scene.get("headline", "")).lower()
+    for action, pat in [
+            ("pray", r"pray|prayer|kneel|worship|god|lord|church|faith"),
+            ("run", r"run|ran|escape|hurry|rush|chase|flee"),
+            ("fall", r"fall|fell|collapse|broken|fail|lost|death|funeral"),
+            ("celebrate", r"celebrat|victory|won|joy|blessing|success|miracle|rise|risen"),
+            ("think", r"think|wonder|question|why|decide|choose|mind|dream"),
+            ("point", r"never|warning|danger|listen|look|see|watch|stop"),
+            ("walk", r"walk|journey|road|went|travel|step|follow")]:
+        if re.search(pat, text):
+            return action
+    return ["walk", "point", "think", "celebrate"][hash(text) % 4]
+
+
+def _animated_stick(draw, cx, ground, scale, action, phase, progress,
+                    color=(30, 30, 36)):
+    """Joint-animated stick figure: walk/run legs swing, pray kneel,
+    celebrate jump, fall rotate, think bubble, point arm."""
+    s = scale
+    jump = abs(math.sin(phase)) * 46 * s if action == "celebrate" else 0
+    kneel = 62 * s if action == "pray" else 0
+    hip_y = ground - 150 * s + kneel - jump
+    shoulder_y = hip_y - 128 * s
+    head_r = 44 * s
+    lean = {"run": 26, "walk": 10, "pray": 20, "fall": 0}.get(action, 0) * s
+    head_cx = cx + lean
+    head_cy = shoulder_y - head_r - 8 * s + (16 * s if action == "pray" else 0)
+    if action == "fall":
+        # progress par zameen par girta hai
+        drop = _ease(progress) 
+        hip_y = ground - 150 * s + drop * 118 * s
+        shoulder_y = hip_y - 128 * s * (1 - drop * 0.82)
+        head_cx = cx + drop * 150 * s
+        head_cy = shoulder_y - head_r
+    wdt = max(6, int(13 * s))
+    # legs
+    if action in ("walk", "run"):
+        amp = 62 * s if action == "run" else 44 * s
+        for sign in (1, -1):
+            swing = math.sin(phase + (0 if sign > 0 else math.pi))
+            knee = (cx + swing * amp * 0.55, (hip_y + ground) / 2)
+            foot = (cx + swing * amp, ground - max(0, math.cos(phase + (0 if sign > 0 else math.pi))) * 34 * s)
+            draw.line([(cx, hip_y), knee, foot], fill=color, width=wdt, joint="curve")
+    elif action == "pray":
+        draw.line([(cx, hip_y), (cx + 6 * s, ground - 4 * s), (cx - 104 * s, ground)],
+                  fill=color, width=wdt, joint="curve")
+        draw.line([(cx, hip_y), (cx + 58 * s, ground - 52 * s), (cx + 58 * s, ground)],
+                  fill=color, width=wdt, joint="curve")
+    elif action == "fall":
+        draw.line([(cx, hip_y), (cx - 130 * s, ground - 6 * s)],
+                  fill=color, width=wdt)
+        draw.line([(cx, hip_y), (cx - 96 * s, ground - 44 * s)],
+                  fill=color, width=wdt)
+    else:
+        spread = 54 * s if action == "celebrate" else 42 * s
+        draw.line([(cx, hip_y), (cx - spread, ground - jump * 0.4)],
+                  fill=color, width=wdt)
+        draw.line([(cx, hip_y), (cx + spread, ground - jump * 0.4)],
+                  fill=color, width=wdt)
+    # torso + head
+    draw.line([(cx, hip_y), (head_cx, shoulder_y)], fill=color, width=wdt)
+    draw.ellipse([head_cx - head_r, head_cy - head_r,
+                  head_cx + head_r, head_cy + head_r],
+                 outline=color, width=wdt, fill=(255, 255, 255))
+    eye_y = head_cy - 6 * s
+    draw.ellipse([head_cx + 8 * s, eye_y, head_cx + 18 * s, eye_y + 10 * s], fill=color)
+    if action in ("celebrate", "walk", "run"):
+        draw.arc([head_cx - 4 * s, head_cy + 2 * s, head_cx + 30 * s, head_cy + 30 * s],
+                 start=10, end=130, fill=color, width=max(4, int(6 * s)))
+    elif action == "fall":
+        draw.line([(head_cx + 2 * s, head_cy + 22 * s),
+                   (head_cx + 28 * s, head_cy + 16 * s)], fill=color, width=6)
+    # arms
+    sh = (head_cx, shoulder_y + 14 * s)
+    if action == "point":
+        draw.line([sh, (sh[0] + 118 * s, sh[1] - 66 * s)], fill=color, width=wdt)
+        draw.line([sh, (sh[0] - 62 * s, sh[1] + 84 * s)], fill=color, width=wdt)
+    elif action == "pray":
+        hands = (sh[0] + 74 * s, sh[1] + 42 * s)
+        draw.line([sh, (sh[0] + 52 * s, sh[1] + 78 * s), hands],
+                  fill=color, width=wdt, joint="curve")
+        draw.line([sh, (sh[0] + 16 * s, sh[1] + 92 * s), hands],
+                  fill=color, width=wdt, joint="curve")
+    elif action == "celebrate":
+        wave = math.sin(phase * 2) * 22 * s
+        draw.line([sh, (sh[0] - 96 * s, sh[1] - 104 * s + wave)], fill=color, width=wdt)
+        draw.line([sh, (sh[0] + 96 * s, sh[1] - 104 * s - wave)], fill=color, width=wdt)
+    elif action == "think":
+        draw.line([sh, (sh[0] + 66 * s, sh[1] + 62 * s),
+                   (head_cx + 30 * s, head_cy + 34 * s)], fill=color, width=wdt, joint="curve")
+        draw.line([sh, (sh[0] - 58 * s, sh[1] + 88 * s)], fill=color, width=wdt)
+        for i in range(3):
+            if progress > 0.3 + i * 0.2:
+                bx = head_cx + (86 + i * 62) * s
+                by = head_cy - (52 + i * 46) * s
+                br = (20 + i * 15) * s
+                draw.ellipse([bx - br, by - br * 0.72, bx + br, by + br * 0.72],
+                             outline=color, width=5, fill=(255, 255, 255))
+        if progress > 0.75:
+            draw.text((head_cx + 196 * s, head_cy - 196 * s), "?",
+                      font=font_style(int(84 * s), "sans"), fill=(196, 30, 42))
+    elif action in ("walk", "run"):
+        amp = 58 * s if action == "run" else 40 * s
+        for sign in (1, -1):
+            swing = math.sin(phase + (math.pi if sign > 0 else 0))
+            hand = (sh[0] + swing * amp, sh[1] + 104 * s)
+            elbow = (sh[0] + swing * amp * 0.5, sh[1] + 56 * s)
+            draw.line([sh, elbow, hand], fill=color, width=wdt, joint="curve")
+    elif action == "fall":
+        draw.line([sh, (sh[0] + 96 * s, ground - 30 * s)], fill=color, width=wdt)
+        draw.line([sh, (sh[0] - 70 * s, sh[1] + 70 * s)], fill=color, width=wdt)
+    else:
+        draw.line([sh, (sh[0] - 64 * s, sh[1] + 92 * s)], fill=color, width=wdt)
+        draw.line([sh, (sh[0] + 64 * s, sh[1] + 92 * s)], fill=color, width=wdt)
+
+
+def _draw_stick_scene(scene, index, total, topic, channel,
+                      ref_image=None, progress=1.0, zoom_t=1.0):
+    """Stick Figure Story: animated figure acts per scene (walk/point/
+    pray/run/fall/celebrate/think), simple drawn background, speech
+    bubble headline, key points. Captions bottom karaoke alag se."""
+    W, H = 1920, 1080
+    img = Image.new("RGB", (W, H), (196, 226, 248))
+    draw = ImageDraw.Draw(img, "RGBA")
+    for yy in range(0, 760, 8):
+        f = yy / 760
+        draw.rectangle([0, yy, W, yy + 8],
+                       fill=(int(168 + 60 * f), int(210 + 34 * f), 248))
+    # sun + clouds drift (zoom_t se harkat)
+    sun_x = 1640 + int(math.sin(zoom_t * math.pi * 2) * 30)
+    draw.ellipse([sun_x - 78, 62, sun_x + 78, 218], fill=(252, 220, 90),
+                 outline=(240, 180, 40), width=6)
+    for ci, (cx0, cy0) in enumerate([(320, 150), (880, 110), (1300, 190)]):
+        cx = cx0 + int(((zoom_t * 260 + ci * 180) % 420)) - 210
+        for dx, dy, r in [(0, 0, 62), (66, 12, 48), (-66, 14, 46), (10, -30, 50)]:
+            draw.ellipse([cx + dx - r, cy0 + dy - r * 0.62,
+                          cx + dx + r, cy0 + dy + r * 0.62], fill=(255, 255, 255))
+    # hills + ground + road
+    draw.ellipse([-420, 560, 760, 1080], fill=(150, 198, 120))
+    draw.ellipse([980, 520, 2260, 1080], fill=(128, 186, 104))
+    draw.rectangle([0, 880, W, H], fill=(104, 168, 88))
+    draw.polygon([(0, 1080), (760, 880), (1160, 880), (1920, 1080)],
+                 fill=(226, 210, 170))
+    for i in range(6):
+        yy = 900 + i * 32
+        ww = 26 + i * 16
+        draw.rectangle([960 - ww // 2, yy, 960 + ww // 2, yy + 14],
+                       fill=(255, 255, 255))
+    # background building keyword se: church/house/tree
+    text = (scene.get("narration", "") + " " + scene.get("headline", "")).lower()
+    if re.search(r"church|pray|god|worship", text):
+        bx, by = 210, 880
+        draw.rectangle([bx, by - 300, bx + 330, by], fill=(250, 246, 236),
+                       outline=(90, 80, 70), width=5)
+        draw.polygon([(bx - 30, by - 300), (bx + 165, by - 470), (bx + 360, by - 300)],
+                     fill=(150, 70, 60), outline=(90, 80, 70))
+        draw.rectangle([bx + 135, by - 560, bx + 195, by - 430],
+                       fill=(250, 246, 236), outline=(90, 80, 70), width=5)
+        draw.line([(bx + 165, by - 640), (bx + 165, by - 540)], fill=(90, 80, 70), width=10)
+        draw.line([(bx + 128, by - 606), (bx + 202, by - 606)], fill=(90, 80, 70), width=10)
+        draw.rounded_rectangle([bx + 118, by - 190, bx + 212, by], radius=44,
+                               fill=(120, 82, 52))
+    elif re.search(r"home|house|family|funeral", text):
+        _sketch_icon(draw, "house", 380, 700, 360, 1.0, (90, 80, 70))
+    else:
+        for tx in (250, 1620):
+            draw.rectangle([tx - 16, 700, tx + 16, 880], fill=(120, 82, 52))
+            draw.ellipse([tx - 120, 470, tx + 120, 730], fill=(84, 150, 76))
+    # headline speech bubble top-left, slide-in
+    headline = _kinetic_words(scene.get("headline") or scene.get("title") or topic,
+                              progress, index % 5)
+    fnt, lines = _fit_font(draw, headline, 900, 250, "sans", 72, min_size=44)
+    slide = int((1 - _ease(progress)) * -36)
+    bubble_h = 70 + len(lines[:3]) * int(fnt.size * 1.16)
+    draw.rounded_rectangle([70 + slide, 56, 1060 + slide, 56 + bubble_h],
+                           radius=34, fill=(255, 255, 255, 248),
+                           outline=(30, 30, 36), width=5)
+    draw.polygon([(420 + slide, 56 + bubble_h), (520 + slide, 56 + bubble_h),
+                  (470 + slide, 56 + bubble_h + 62)], fill=(255, 255, 255),
+                 outline=(30, 30, 36))
+    y = 92
+    for line in lines[:3]:
+        draw.text((116 + slide, y), line, font=fnt, fill=(24, 24, 30))
+        y += int(fnt.size * 1.16)
+    # animated figure
+    action = scene.get("stick_action") or _stick_action(scene)
+    phase = zoom_t * math.pi * (14 if action == "run" else 9)
+    if action in ("walk", "run"):
+        cx = int(560 + _ease(zoom_t) * 760)
+    else:
+        cx = 960
+    _animated_stick(draw, cx, 952, 1.55, action, phase, progress)
+    # key points bottom-left card (captions ke liye neeche jagah chhori)
+    points = [b for b in scene.get("bullets", []) if b][:2] or \
+        _key_points(scene.get("narration", ""), headline)[:2]
+    card_y = 700
+    for bi, point in enumerate(points):
+        bp = _ease((progress - 0.4 - bi * 0.2) / 0.3)
+        if bp <= 0:
+            card_y += 78
+            continue
+        bx = int((1 - bp) * -80)
+        pf, plines = _fit_font(draw, str(point), 560, 62, "sans", 40,
+                               min_size=30, bold=False)
+        tw = draw.textlength(plines[0] if plines else str(point), font=pf)
+        draw.rounded_rectangle([70 + bx, card_y, 150 + bx + tw, card_y + 66],
+                               radius=18, fill=(255, 255, 255, 240),
+                               outline=(30, 30, 36), width=3)
+        draw.ellipse([94 + bx, card_y + 22, 116 + bx, card_y + 44],
+                     fill=(196, 30, 42))
+        draw.text((132 + bx, card_y + 12), plines[0] if plines else str(point),
+                  font=pf, fill=(24, 24, 30))
+        card_y += 78
+    counter = f"{index + 1:02d} / {total:02d}"
+    draw.rounded_rectangle([W - 228, 56, W - 72, 118], radius=16,
+                           fill=(8, 10, 18, 190))
+    draw.text((W - 204, 70), counter, font=font_style(32, "sans"),
+              fill=(255, 255, 255))
+    _progress(draw, W, H, index, total, (196, 30, 42))
+    return img
+
 
 # ------------------------------------------------- thumbnail engine v2.1
 # Reference formula: 3-5 words only, HUGE condensed caps, bare characters,
@@ -3281,6 +3780,100 @@ def fetch_pexels_scene(query, log):
         log(f"Pexels picture nahi mili ({exc}); AI picture try ho rahi hai.")
         return None
 
+def fetch_pixabay_scene(query, log):
+    """Pixabay stock photo (free key, pixabay.com/api/docs).
+    Pexels ne nayi keys rok di hain, is liye ye doosra stock source hai."""
+    load_env()
+    key = os.environ.get("PIXABAY_API_KEY", "").strip()
+    if not key or not query or "pixabay" in _PICTURE_SOURCE_DOWN:
+        return None
+    dest = _picture_cache_path("pixabay", query.lower())
+    if _valid_picture(dest):
+        return dest
+    try:
+        url = ("https://pixabay.com/api/?key=" + urllib.parse.quote(key) +
+               "&q=" + urllib.parse.quote(_clean_photo_query(query)) +
+               "&image_type=photo&orientation=horizontal&per_page=8"
+               "&safesearch=true&order=popular")
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "AbidGrowMoreCineForge/1.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        hits = [h for h in data.get("hits", [])
+                if h.get("imageWidth", 0) >= 1280]
+        if not hits:
+            return None
+        hit = max(hits, key=lambda h: h.get("imageWidth", 0))
+        img_url = hit.get("largeImageURL") or hit.get("webformatURL")
+        return _download_picture(img_url, dest, timeout=45)
+    except Exception as exc:
+        if "429" in str(exc) or "403" in str(exc):
+            _PICTURE_SOURCE_DOWN.add("pixabay")
+            log("Pixabay ki free limit khatam ho gayi hai; baqi scenes "
+                "mein doosray sources use honge.")
+        else:
+            log(f"Pixabay picture nahi mili ({exc}); doosra source try ho raha hai.")
+        return None
+
+
+def fetch_gemini_image_scene(prompt, log):
+    """Gemini AI image user ki apni free Gemini key se (Google Flow ka
+    API nahi hai, ye usi Google AI ka API wala rasta hai).
+    Quota error par is job mein band — video kabhi nahi rukti."""
+    load_env()
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key or not prompt or "gemini-image" in _PICTURE_SOURCE_DOWN:
+        return None
+    dest = _picture_cache_path("gemini", prompt.lower())
+    if _valid_picture(dest):
+        return dest
+    model = os.environ.get("GEMINI_IMAGE_MODEL",
+                           "gemini-2.5-flash-image")
+    try:
+        data = _http_json(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            {"contents": [{"parts": [{"text":
+                prompt + " Wide 16:9 cinematic image, no text, no watermark."}]}],
+             "generationConfig": {"responseModalities": ["IMAGE"]}},
+            {"x-goog-api-key": key}, timeout=90)
+        parts = data["candidates"][0]["content"]["parts"]
+        for part in parts:
+            inline = part.get("inlineData") or part.get("inline_data") or {}
+            b64 = inline.get("data")
+            if b64:
+                raw = base64.b64decode(b64)
+                tmp = dest.with_suffix(".tmp")
+                tmp.write_bytes(raw)
+                with Image.open(tmp) as im:
+                    im.convert("RGB").save(dest, quality=90)
+                tmp.unlink(missing_ok=True)
+                if _valid_picture(dest):
+                    return dest
+        return None
+    except Exception as exc:
+        msg = str(exc)
+        if any(code in msg for code in ("429", "403", "quota", "RESOURCE_EXHAUSTED")):
+            _PICTURE_SOURCE_DOWN.add("gemini-image")
+            log("Gemini AI picture ki free quota khatam ho gayi hai; "
+                "baqi scenes mein asal photos ya panels use honge. "
+                "Video nahi rukegi.")
+        else:
+            log(f"Gemini AI picture nahi bani ({exc}); doosra source try ho raha hai.")
+        return None
+
+
+def flow_import_images():
+    """Google Flow se banayi images: tool ke uploads/flow folder mein
+    daal dein, tool scene order mein use kar lega (optional)."""
+    folder = BASE_DIR / "uploads" / "flow"
+    if not folder.is_dir():
+        return []
+    exts = {".jpg", ".jpeg", ".png", ".webp"}
+    return sorted([f for f in folder.iterdir()
+                   if f.is_file() and f.suffix.lower() in exts],
+                  key=lambda f: f.name.lower())
+
+
 # Free no-key asal photos: Wikimedia Commons + Openverse. Pollinations
 # anonymous quota khatam ho to 402 deta hai, is liye asal photos pehle.
 # Ek source is job mein fail (429/402/busy) ho jaye to baqi scenes ke
@@ -3502,8 +4095,9 @@ def fetch_ai_scene(prompt, seed, log):
 def acquire_scene_pictures(scenes, preset, source, work_dir, log,
                            ref_images=None):
     """Har scene ke liye picture lao. source: auto|pexels|ai|panels.
-    Auto order: reference > Pexels (key) > Wikimedia/Openverse free
-    asal photo > Pollinations AI > illustrated panel.
+    Auto order: reference > Flow import folder > Pexels/Pixabay stock
+    (jo key ho) > Wikimedia/Openverse free asal photo > Gemini AI
+    image (key ho) > Pollinations AI > illustrated panel.
     Progress log Roman Urdu mein. Scene['picture'] set hota hai."""
     source = (source or "auto").strip().lower()
     if source not in ("auto", "pexels", "ai", "panels"):
@@ -3512,8 +4106,13 @@ def acquire_scene_pictures(scenes, preset, source, work_dir, log,
     ref_images = ref_images or []
     pic_dir = work_dir / "pictures"
     pic_dir.mkdir(parents=True, exist_ok=True)
-    got = {"ref": 0, "pexels": 0, "wikimedia": 0, "openverse": 0,
-           "ai": 0, "panel": 0}
+    got = {"ref": 0, "flow": 0, "pexels": 0, "pixabay": 0,
+           "wikimedia": 0, "openverse": 0, "gemini-ai": 0, "ai": 0,
+           "panel": 0}
+    flow_images = flow_import_images() if source == "auto" else []
+    if flow_images:
+        log(f"Flow import folder mein {len(flow_images)} images mili hain; "
+            "scene order mein use hongi.")
     query_counts = {}
     for i, scene in enumerate(scenes):
         log(f"Scene {i + 1}/{len(scenes)} picture ban rahi hai…")
@@ -3523,10 +4122,17 @@ def acquire_scene_pictures(scenes, preset, source, work_dir, log,
         if ref_images:
             picture = Path(ref_images[i % len(ref_images)])
             source_name = "ref"
+        if picture is None and i < len(flow_images):
+            picture = flow_images[i]
+            source_name = "flow"
         if picture is None and source in ("auto", "pexels"):
             picture = fetch_pexels_scene(scene.get("image_search_query", ""), log)
             if picture:
                 source_name = "pexels"
+        if picture is None and source in ("auto", "pexels"):
+            picture = fetch_pixabay_scene(scene.get("image_search_query", ""), log)
+            if picture:
+                source_name = "pixabay"
         if picture is None and source == "auto" and \
                 scene.get("visual_type") != "title":
             query_key = scene.get("image_search_query", "").lower()
@@ -3535,6 +4141,12 @@ def acquire_scene_pictures(scenes, preset, source, work_dir, log,
             picture, attribution, source_name = fetch_free_photo_scene(
                 scene.get("image_search_query", ""), log,
                 variant_no=variant_no)
+        if picture is None and source in ("auto", "ai") and \
+                scene.get("visual_type") != "title":
+            picture = fetch_gemini_image_scene(
+                scene.get("ai_image_prompt", ""), log)
+            if picture:
+                source_name = "gemini-ai"
         if picture is None and source in ("auto", "ai") and \
                 scene.get("visual_type") != "title":
             picture = fetch_ai_scene(scene.get("ai_image_prompt", ""),
@@ -3602,6 +4214,231 @@ def make_voice(scene_texts, language, gender, work_dir, log):
     return paths, durations, used_tts
 
 
+
+# ------------------------------------------------- sample style learning
+def _style_slug(name):
+    slug = re.sub(r"[^a-z0-9]+", "-", str(name or "mera-style").lower()).strip("-")
+    return slug or "mera-style"
+
+
+def list_custom_styles():
+    folder = BASE_DIR / "styles"
+    styles = []
+    if folder.is_dir():
+        for f in sorted(folder.glob("*.json")):
+            try:
+                profile = json.loads(f.read_text(encoding="utf-8"))
+                styles.append({"slug": profile.get("slug") or f.stem,
+                               "name": profile.get("name") or f.stem,
+                               "scene_seconds": profile.get("scene_seconds"),
+                               "accent": profile.get("accent")})
+            except Exception:
+                continue
+    return styles
+
+
+def load_custom_style(slug):
+    path = BASE_DIR / "styles" / f"{_style_slug(slug)}.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def delete_custom_style(slug):
+    path = BASE_DIR / "styles" / f"{_style_slug(slug)}.json"
+    if path.is_file():
+        path.unlink()
+        return True
+    return False
+
+
+def _frame_stats(img):
+    small = img.convert("RGB").resize((320, 180))
+    px = list(small.getdata())
+    n = len(px)
+    brightness = sum(sum(c) / 3 for c in px) / n / 255
+    saturation = 0.0
+    for r, g, b in px[::7]:
+        mx, mn = max(r, g, b), min(r, g, b)
+        saturation += (mx - mn) / mx if mx else 0
+    saturation /= max(1, len(px[::7]))
+    quantized = small.quantize(colors=6, method=Image.MEDIANCUT)
+    palette = quantized.getpalette() or []
+    counts = sorted(quantized.getcolors() or [], reverse=True)
+    colors = []
+    for count, idx in counts[:5]:
+        rgb = tuple(palette[idx * 3:idx * 3 + 3])
+        colors.append("#%02x%02x%02x" % rgb)
+    # edge density thirds (text region guess)
+    gray = small.convert("L")
+    gp = gray.load()
+    thirds = [0.0, 0.0, 0.0]
+    for y in range(1, 179):
+        row_edge = 0
+        for x in range(1, 319, 2):
+            row_edge += abs(gp[x, y] - gp[x - 1, y]) + abs(gp[x, y] - gp[x, y - 1])
+        thirds[min(2, y // 60)] += row_edge
+    total_edge = sum(thirds) or 1
+    thirds = [round(t / total_edge, 3) for t in thirds]
+    return {"brightness": round(brightness, 3),
+            "saturation": round(saturation, 3), "colors": colors,
+            "edge_thirds": thirds}
+
+
+def analyze_sample_video(video_path, name, log=print):
+    """30s-1min sample video se style seekho: pacing, palette, caption
+    position, transition, grade. Gemini key ho to vision description bhi.
+    Profile styles/<slug>.json mein save hota hai."""
+    video_path = Path(video_path)
+    if not video_path.is_file():
+        raise ValueError("Sample video file nahi mili. mp4/mov dobara select karein.")
+    log("Sample video ka style seekh raha hoon…")
+    probe = subprocess.run(
+        [FFPROBE, "-v", "error", "-show_entries",
+         "stream=codec_type,width,height,r_frame_rate,duration",
+         "-of", "json", str(video_path)],
+        capture_output=True, text=True)
+    info = json.loads(probe.stdout or "{}")
+    streams = info.get("streams", [])
+    vstream = next((x for x in streams if x.get("codec_type") == "video"), {})
+    duration = float(vstream.get("duration") or probe_duration(video_path) or 0)
+    if duration <= 0:
+        raise ValueError("Sample video parhi nahi ja saki. mp4/mov file dein.")
+    fps = 30.0
+    try:
+        num, den = str(vstream.get("r_frame_rate", "30/1")).split("/")
+        fps = float(num) / max(1.0, float(den))
+    except Exception:
+        pass
+    # scene cuts
+    cuts = []
+    try:
+        proc = subprocess.run(
+            [FFMPEG, "-i", str(video_path), "-vf",
+             "select='gt(scene,0.22)',metadata=print", "-f", "null", "-"],
+            capture_output=True, text=True, timeout=180)
+        cuts = [float(x) for x in
+                re.findall(r"pts_time:([0-9.]+)", proc.stderr or "")]
+        cuts = [c for c in cuts if 0.4 < c < duration - 0.2]
+    except Exception:
+        cuts = []
+    scene_seconds = duration / (len(cuts) + 1)
+    scene_seconds = max(2.5, min(20.0, scene_seconds))
+    # frames: cuts par + barabar faslay par
+    work = BASE_DIR / "cache" / "style-learn"
+    work.mkdir(parents=True, exist_ok=True)
+    times = sorted(set([round(duration * f, 2) for f in
+                        (0.08, 0.25, 0.42, 0.58, 0.75, 0.92)] +
+                       [round(c + 0.3, 2) for c in cuts[:4]]))
+    frames, stats = [], []
+    for i, t in enumerate(times[:10]):
+        fpath = work / f"sample-{i:02d}.jpg"
+        try:
+            run([FFMPEG, "-y", "-v", "error", "-ss", f"{t:.2f}",
+                 "-i", str(video_path), "-frames:v", "1",
+                 "-vf", "scale=960:-2", str(fpath)])
+            with Image.open(fpath) as im:
+                stats.append(_frame_stats(im))
+            frames.append(fpath)
+        except Exception:
+            continue
+    if not stats:
+        raise ValueError("Sample video se frames nahi nikal sakay.")
+    brightness = sum(x["brightness"] for x in stats) / len(stats)
+    saturation = sum(x["saturation"] for x in stats) / len(stats)
+    thirds = [sum(x["edge_thirds"][i] for x in stats) / len(stats)
+              for i in range(3)]
+    palette = []
+    for x in stats:
+        for c in x["colors"]:
+            if c not in palette:
+                palette.append(c)
+    # accent: sab se saturated palette color
+    def _sat(hexcol):
+        r, g, b = (int(hexcol[i:i + 2], 16) for i in (1, 3, 5))
+        # saturated + na bohat halka na bohat gehra rang accent bane
+        return (max(r, g, b) - min(r, g, b)) - abs(max(r, g, b) - 170) * 0.35
+    accent = max(palette[:10], key=_sat) if palette else "#7c3aed"
+    caption_position = "bottom" if thirds[2] >= thirds[0] else "top"
+    headline_position = "top" if thirds[0] > 0.34 else "bottom-left"
+    # audio loudness
+    loudness = None
+    try:
+        proc = subprocess.run(
+            [FFMPEG, "-i", str(video_path), "-af", "volumedetect",
+             "-f", "null", "-"], capture_output=True, text=True, timeout=120)
+        m = re.search(r"mean_volume:\s*(-?[0-9.]+) dB", proc.stderr or "")
+        if m:
+            loudness = float(m.group(1))
+    except Exception:
+        pass
+    transition = "fade" if scene_seconds > 7 else "smoothleft"
+    profile = {
+        "name": str(name or "Mera Style").strip()[:60] or "Mera Style",
+        "slug": _style_slug(name),
+        "scene_seconds": round(scene_seconds, 1),
+        "cuts": len(cuts), "duration": round(duration, 1),
+        "width": vstream.get("width"), "height": vstream.get("height"),
+        "fps": round(fps, 1),
+        "palette": palette[:6], "accent": accent,
+        "brightness": round(brightness, 3),
+        "saturation": round(saturation, 3),
+        "edge_thirds": [round(t, 3) for t in thirds],
+        "caption": {"position": caption_position,
+                    "margin_v": 54 if caption_position == "bottom" else 880,
+                    "font_size": 58, "color": "#FFD700"},
+        "headline_position": headline_position,
+        "transition": transition,
+        "grade": (f"eq=contrast={1.0 + min(0.14, saturation * 0.18):.2f}:"
+                  f"saturation={0.9 + saturation * 0.5:.2f}:"
+                  f"brightness={max(-0.06, min(0.06, (brightness - 0.5) * 0.12)):.2f}"),
+        "loudness_db": loudness,
+        "layout": "", "typography": "", "character_style": "",
+        "caption_style": "", "mood": "",
+    }
+    # Gemini vision (key ho to) — style description JSON
+    load_env()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini_key and frames:
+        try:
+            parts = [{"text":
+                      "Analyze these video frames as an editing style. "
+                      "Reply ONLY JSON with keys layout, typography, colors, "
+                      "character_style, caption_style, mood, transition. "
+                      "Short values."}]
+            for fpath in frames[:5]:
+                parts.append({"inlineData": {
+                    "mimeType": "image/jpeg",
+                    "data": base64.b64encode(fpath.read_bytes()).decode()}})
+            model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+            data = _http_json(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                {"contents": [{"parts": parts}],
+                 "generationConfig": {"responseMimeType": "application/json"}},
+                {"x-goog-api-key": gemini_key}, timeout=90)
+            vision = json.loads(
+                data["candidates"][0]["content"]["parts"][0]["text"])
+            for key in ("layout", "typography", "character_style",
+                        "caption_style", "mood"):
+                if vision.get(key):
+                    profile[key] = str(vision[key])[:240]
+            log("Gemini vision ne sample ka style samajh liya hai.")
+        except Exception as exc:
+            log(f"Gemini vision nahi chala ({exc}); local analysis use hoga.")
+    folder = BASE_DIR / "styles"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"{profile['slug']}.json"
+    dest.write_text(json.dumps(profile, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+    log(f"Style seekh liya: '{profile['name']}' — scene takreeban "
+        f"{profile['scene_seconds']}s, accent {accent}, captions "
+        f"{caption_position}, transition {transition}.")
+    return profile
+
+
 # ----------------------------------------------------------------- captions
 def srt_time(seconds):
     ms = int(round(seconds * 1000))
@@ -3617,7 +4454,7 @@ def write_srt(scenes, durations, dest, offsets=None):
         if offsets and si < len(offsets):
             clock = offsets[si]
         words = scene["narration"].split()
-        chunks = [" ".join(words[i:i + 8]) for i in range(0, len(words), 8)] or [""]
+        chunks = [" ".join(words[i:i + 6]) for i in range(0, len(words), 6)] or [""]
         step = dur / len(chunks)
         for j, chunk in enumerate(chunks):
             start, end = clock + j * step, clock + (j + 1) * step
@@ -3627,6 +4464,72 @@ def write_srt(scenes, durations, dest, offsets=None):
     dest.write_text("\n".join(lines), encoding="utf-8")
     return dest
 
+
+
+def _ass_color(hexcol):
+    try:
+        r, g, b = (int(str(hexcol).lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+        return "&H00%02X%02X%02X" % (b, g, r)
+    except Exception:
+        return "&H0000D7FF"
+
+
+def _ass_time(seconds):
+    cs = int(round(seconds * 100))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    sec, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{sec:02d}.{cs:02d}"
+
+
+def write_ass(scenes, durations, dest, offsets=None, caption_style=None):
+    """Professional karaoke captions (ASS): bottom third, bold white,
+    black outline, current word yellow highlight (karaoke sweep), max 5
+    alfaaz per line. PlayRes 1920x1080 hai is liye MarginV asal
+    pixels mein hai — caption kabhi center mein nahi aayega.
+    (Purana SRT force_style MarginV 92-118 chhoti script resolution
+    par lagta tha, is liye caption center mein uth jata tha.)"""
+    style_line = (
+        "Style: Karaoke,Arial,%d,%s,&H00FFFFFF,&H00000000,"
+        "&H96000000,-1,0,0,0,100,100,0,0,1,4,2,2,120,120,%d,1\n\n"
+        % (int((caption_style or {}).get("font_size") or 58),
+           _ass_color((caption_style or {}).get("color") or "#FFD700"),
+           int((caption_style or {}).get("margin_v") or 54)))
+    header = (
+        "[Script Info]\nTitle: CineForge Captions\nScriptType: v4.00+\n"
+        "PlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\n"
+        "ScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+        "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        + style_line +
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, "
+        "MarginR, MarginV, Effect, Text\n")
+    lines = [header]
+    clock = 0.0
+    for si, (scene, dur) in enumerate(zip(scenes, durations)):
+        if offsets and si < len(offsets):
+            clock = offsets[si]
+        words = scene["narration"].split()
+        if not words or dur <= 0:
+            clock += dur
+            continue
+        per_word = dur / len(words)
+        for i in range(0, len(words), 5):
+            chunk = words[i:i + 5]
+            start = clock + i * per_word
+            end = clock + (i + len(chunk)) * per_word
+            text = ""
+            for w in chunk:
+                clean = w.replace("{", "(").replace("}", ")")
+                text += "{\\k%d}%s " % (max(8, int(round(per_word * 100))), clean)
+            lines.append(
+                f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},"
+                f"Karaoke,,0,0,0,,{text.strip()}\n")
+        clock += dur
+    dest.write_text("".join(lines), encoding="utf-8")
+    return dest
 
 
 def _asset_file(folder, name):
@@ -3652,7 +4555,7 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
                  burn_captions, srt_path, use_nvenc, log, caption_style=None,
                  audio_offsets=None, background_music=False, zoom=False,
                  transitions=None, sfx_events=None, sfx_volume=0.35,
-                 vfx=True, preset="general"):
+                 vfx=True, preset="general", grade_override=None):
     """Clips render + smooth xfade transitions (black dip kabhi nahi) +
     SFX mix + background music + captions burn.
     transitions: har boundary ke liye (name, duration) list.
@@ -3675,6 +4578,8 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
         "health": "eq=contrast=1.03:saturation=1.14:brightness=0.02",
         "story": "eq=contrast=1.04:saturation=1.15:gamma_r=1.05:gamma_b=0.95",
     }.get(preset, "eq=contrast=1.04:saturation=1.08")
+    if grade_override:
+        grade = grade_override
     for i, (img, audio) in enumerate(zip(scene_images, audio_paths)):
         offset = offsets[i] if i < len(offsets) else 0.0
         dur = ext_durations[i]
@@ -3698,11 +4603,18 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
         vf = ",".join(filters)
         encoder = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"] if use_nvenc \
             else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
-        cmd = [FFMPEG, "-y", "-v", "error", "-loop", "1", "-i", str(img),
-               "-ss", f"{offset:.2f}", "-i", str(audio),
-               "-vf", vf, *encoder, "-c:a", "aac", "-b:a", "160k",
-               "-ar", "44100", "-ac", "2",
-               "-t", f"{dur:.2f}", "-r", "30", str(clip)]
+        if str(img).endswith(".mp4"):
+            # prebuilt animated scene clip (audio andar hai)
+            cmd = [FFMPEG, "-y", "-v", "error", "-i", str(img),
+                   "-vf", vf, *encoder, "-c:a", "aac", "-b:a", "160k",
+                   "-ar", "44100", "-ac", "2",
+                   "-t", f"{dur:.2f}", "-r", "30", str(clip)]
+        else:
+            cmd = [FFMPEG, "-y", "-v", "error", "-loop", "1", "-i", str(img),
+                   "-ss", f"{offset:.2f}", "-i", str(audio),
+                   "-vf", vf, *encoder, "-c:a", "aac", "-b:a", "160k",
+                   "-ar", "44100", "-ac", "2",
+                   "-t", f"{dur:.2f}", "-r", "30", str(clip)]
         try:
             run(cmd)
         except RuntimeError:
@@ -3710,12 +4622,11 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
                 raise
             log("NVENC fail hua, CPU (libx264) par switch kar raha hoon…")
             use_nvenc = False
-            cmd = [FFMPEG, "-y", "-v", "error", "-loop", "1", "-i", str(img),
-                   "-ss", f"{offset:.2f}", "-i", str(audio),
-                   "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
-                   "-crf", "22", "-c:a", "aac", "-b:a", "160k",
-                   "-ar", "44100", "-ac", "2",
-                   "-t", f"{dur:.2f}", "-r", "30", str(clip)]
+            cmd[cmd.index("h264_nvenc")] = "libx264"
+            if "p4" in cmd:
+                cmd[cmd.index("p4")] = "veryfast"
+            if "-cq" in cmd:
+                cmd[cmd.index("-cq")] = "-crf"
             run(cmd)
         clips.append(clip)
         log(f"Scene {i + 1}/{len(scene_images)} render ho gaya.")
@@ -3813,11 +4724,13 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
 
     if burn_captions and srt_path and Path(srt_path).exists():
         try:
-            style = caption_style or CAPTION_STYLES["general"]
             encoder = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"] if use_nvenc \
                 else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+            cap_name = Path(srt_path).name
+            cap_filter = (f"ass={cap_name}" if cap_name.endswith(".ass")
+                          else f"subtitles={cap_name}")
             run([FFMPEG, "-y", "-v", "error", "-i", mixed.name,
-                 "-vf", f"subtitles={Path(srt_path).name}:force_style='{style}'",
+                 "-vf", cap_filter,
                  *encoder, "-c:a", "copy", str(out_path)], cwd=work_dir)
             log("Captions video mein burn kar diye gaye.")
             return out_path
@@ -3830,21 +4743,21 @@ def render_video(scene_images, audio_paths, durations, work_dir, out_path,
 # ------------------------------------------------------------- preset extras
 CAPTION_STYLES = {
     "general": ("FontName=Arial,FontSize=20,Bold=1,PrimaryColour=&HFFFFFF,"
-                "OutlineColour=&H000000,Outline=2,Alignment=2,MarginV=24"),
+                "OutlineColour=&H000000,Outline=2,Alignment=2,MarginV=54"),
     "bible": ("FontName=Georgia,FontSize=17,Bold=1,PrimaryColour=&H00E0F6FF,"
-              "OutlineColour=&H00182C3C,Outline=2,Alignment=2,MarginV=118"),
+              "OutlineColour=&H00182C3C,Outline=2,Alignment=2,MarginV=54"),
     "warning": ("FontName=Arial,FontSize=19,Bold=1,PrimaryColour=&H00FFFFFF,"
-                "OutlineColour=&H002A1EC4,Outline=2,Alignment=2,MarginV=96"),
+                "OutlineColour=&H002A1EC4,Outline=2,Alignment=2,MarginV=54"),
     "politics": ("FontName=Arial,FontSize=18,Bold=1,PrimaryColour=&H005C2618,"
-                 "OutlineColour=&H00FFFFFF,Outline=2,Alignment=2,MarginV=92"),
+                 "OutlineColour=&H00FFFFFF,Outline=2,Alignment=2,MarginV=54"),
     "documentary": ("FontName=Georgia,FontSize=19,Bold=1,PrimaryColour=&H00E8F4FF,"
-                    "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=52"),
+                    "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=54"),
     "finance": ("FontName=Arial,FontSize=19,Bold=1,PrimaryColour=&H00FFFFFF,"
-                "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=52"),
+                "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=54"),
     "health": ("FontName=Arial,FontSize=19,Bold=1,PrimaryColour=&H00FFFFFF,"
-               "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=52"),
+               "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=54"),
     "story": ("FontName=Georgia,FontSize=19,Bold=1,PrimaryColour=&H00FFF2E0,"
-              "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=52"),
+              "OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=54"),
 }
 
 def _chapter_time(seconds):
@@ -3920,6 +4833,75 @@ def write_preset_extras(out_dir, preset, topic, channel, scenes, durations):
 
 
 # --------------------------------------------------------------- orchestrator
+
+def _frame_times(duration):
+    """Animation frame timestamps: shuru mein tez (build-in), baad mein
+    slow zoom ke liye kam fps — lambi scene par bhi render qaabu mein."""
+    times = []
+    t = 0.0
+    while t < duration - 0.01:
+        times.append(round(t, 3))
+        if t < 3.0:
+            t += 1 / 12
+        elif t < 7.0:
+            t += 1 / 8
+        else:
+            t += 1 / 4
+    if not times or times[-1] < duration - 0.3:
+        times.append(round(max(0.0, duration - 0.05), 3))
+    return times
+
+
+def render_animated_scene(scene, index, total, topic, channel, color,
+                          ref_image, preset, duration, audio, offset,
+                          work_dir, motion=True, infographics=True, use_nvenc=False):
+    """Ek scene ka asal animated clip: frame sequence (12fps build-in:
+    headline alfaaz slide, bullets stagger, chart/counter/dot animate,
+    picture slow zoom/pan poori scene) + voiceover slice.
+    Purana tareeqa sirf 3 static frames tha — animation nazar hi nahi
+    aati thi."""
+    frames_dir = work_dir / f"frames-{index:03d}"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    times = _frame_times(duration)
+    concat_lines = []
+    for fi, t in enumerate(times):
+        anim = _ease(t / 2.2) if motion else 1.0
+        # headline/text foran animate ho; infographic bhi usi progress par
+        # grow/count kare (purana min() pehle second screen khaali rakhta tha)
+        progress = anim if motion else (1.0 if not infographics
+                                        else _ease(t / 1.8))
+        zoom_t = t / duration if duration > 0 else 1.0
+        img = draw_scene_card(scene, index, total, topic, channel, color,
+                              ref_image, preset, reveal=1,
+                              progress=progress, zoom_t=zoom_t)
+        fpath = frames_dir / f"f{fi:04d}.jpg"
+        img.save(fpath, quality=86)
+        frame_dur = (times[fi + 1] - t) if fi + 1 < len(times) \
+            else max(0.1, duration - t)
+        concat_lines.append(f"file '{fpath.name}'\nduration {frame_dur:.3f}\n")
+    concat_lines.append(f"file '{times and f'f{len(times)-1:04d}.jpg'}'\n")
+    list_path = frames_dir / "frames.txt"
+    list_path.write_text("".join(concat_lines), encoding="utf-8")
+    clip = work_dir / f"sceneclip-{index:03d}.mp4"
+    encoder = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20"] if use_nvenc \
+        else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+    cmd = [FFMPEG, "-y", "-v", "error",
+           "-f", "concat", "-safe", "0", "-i", list_path.name,
+           "-ss", f"{offset:.2f}", "-i", str(audio),
+           "-vf", "fps=30,format=yuv420p", *encoder,
+           "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2",
+           "-t", f"{duration:.2f}", "-r", "30", str(clip)]
+    try:
+        run(cmd, cwd=frames_dir)
+    except RuntimeError:
+        if not use_nvenc:
+            raise
+        cmd[cmd.index("h264_nvenc")] = "libx264"
+        cmd[cmd.index("p4")] = "veryfast"
+        cmd[cmd.index("-cq")] = "-crf"
+        run(cmd, cwd=frames_dir)
+    return clip
+
 
 def _draw_sting(topic, channel, preset, kind="intro"):
     """Logo/avatar sting intro, subscribe end card, chapter title card."""
@@ -4007,6 +4989,13 @@ def _generate_inner(config, log=print):
     if gender not in ("male", "female"):
         raise ValueError("Voice sirf male ya female ho sakti hai.")
     preset = normalize_preset(config.get("preset", "auto"))
+    custom_profile = None
+    if preset.startswith("custom:"):
+        custom_profile = load_custom_style(preset[7:])
+        if not custom_profile:
+            raise ValueError("Ye custom style nahi mila. Advanced mein "
+                             "sample video se style dobara seekhein.")
+        preset = "general"
     try:
         minutes = float(config.get("minutes", 10))
     except (TypeError, ValueError):
@@ -4017,6 +5006,8 @@ def _generate_inner(config, log=print):
         raise ValueError("Script bohat lambi hai (max 200,000 characters).")
     channel = _display_channel(config.get("channel"))
     color = hex_to_rgb(config.get("color", "#7c3aed"))
+    if custom_profile and custom_profile.get("accent"):
+        color = hex_to_rgb(custom_profile["accent"])
     demo = bool(config.get("demo"))
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -4034,8 +5025,16 @@ def _generate_inner(config, log=print):
         _log_file.flush()
 
     log(f"{BRAND} — naya job start")
+    preset_label = (f"Mera Style: {custom_profile['name']}"
+                    if custom_profile else PRESETS[preset]['label'])
     log(f"Topic: {topic} | Channel: {channel} | Language: {language} | "
-        f"Voice: {gender} | Target: {minutes} min | Preset: {PRESETS[preset]['label']}")
+        f"Voice: {gender} | Target: {minutes} min | Preset: {preset_label}")
+    if custom_profile:
+        log(f"Sample style apply ho raha hai: scene "
+            f"{custom_profile.get('scene_seconds')}s, accent "
+            f"{custom_profile.get('accent')}, captions "
+            f"{(custom_profile.get('caption') or {}).get('position')}, "
+            f"transition {custom_profile.get('transition')}.")
     if preset == "politics":
         log("⚠️ FACT-CHECK: Politics video publish karne se pehle har number/date verified source se check karein.")
     log(f"Project folder: {out_dir}")
@@ -4089,6 +5088,29 @@ def _generate_inner(config, log=print):
         encoding="utf-8")
     (out_dir / "scenes.json").write_text(
         json.dumps(scenes, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if custom_profile and scenes:
+        # sample wali pacing: narration ko scene_seconds ke hisaab se
+        # dobara chunk karo (~145 alfaaz/minute)
+        target_words = max(12, int(float(
+            custom_profile.get("scene_seconds") or 8) * 2.4))
+        sentences = []
+        for sc in scenes:
+            sentences.extend(_split_sentences(sc.get("narration", "")))
+        chunks, current = [], []
+        for sent in sentences:
+            if current and len(" ".join(current).split()) + \
+                    len(sent.split()) > target_words:
+                chunks.append(" ".join(current)); current = []
+            current.append(sent)
+        if current:
+            chunks.append(" ".join(current))
+        if chunks:
+            scenes = enrich_scenes(
+                [{"title": "", "headline": "", "narration": c}
+                 for c in chunks], preset, topic)
+            log(f"Sample pacing: {len(scenes)} scenes, har scene takreeban "
+                f"{custom_profile.get('scene_seconds')} second.")
 
     # 2) Har scene ki asal picture: reference > Pexels > AI > panel
     ref_images = [Path(p) for p in config.get("ref_images", []) if Path(p).exists()]
@@ -4159,6 +5181,9 @@ def _generate_inner(config, log=print):
         "health": ["fade", "dissolve", "smoothleft", "fade"],
         "story": ["dissolve", "circleopen", "fade", "smoothright"],
     }.get(preset, ["fade", "smoothleft", "dissolve", "wipeleft"])
+    if custom_profile and custom_profile.get("transition"):
+        transition_styles = [custom_profile["transition"], "fade",
+                             custom_profile["transition"], "dissolve"]
     items = []  # dict(image, audio, duration, offset, transition, sfx)
     silence = work_dir / "silence.wav"
     run([FFMPEG, "-y", "-v", "error", "-f", "lavfi",
@@ -4184,53 +5209,27 @@ def _generate_inner(config, log=print):
             timeline += 1.2
         caption_offsets.append(timeline)
         ref = scene.get("picture") or None
-        if durations[i] > 3.2 and preset not in ("bible", "warning"):
-            first = min(1.4, durations[i] * 0.25)
-            stages = [(0, first), (1, durations[i] - first)]
-        else:
-            stages = [(2, durations[i])]
-        elapsed = 0.0
-        for stage_i, (stage, stage_dur) in enumerate(stages):
-            animate = (motion or infographics) and stage_dur > 1.5
-            if animate:
-                anim = [(0.3, 0.32), (0.65, 0.32),
-                        (1.0, stage_dur - 0.64)]
-            else:
-                anim = [(1.0, stage_dur)]
-            for anim_i, (progress, anim_dur) in enumerate(anim):
-                img = draw_scene_card(scene, i, len(scenes), topic, channel,
-                                      color, ref, preset, reveal=stage,
-                                      progress=progress)
-                path = work_dir / f"scene-{i:03d}-{stage}-{anim_i}.jpg"
-                img.save(path, quality=88)
-                is_last_anim = anim_i == len(anim) - 1
-                is_last_stage = stage_i == len(stages) - 1
-                if not is_last_anim:
-                    transition = ("fade", 0.14)
-                elif not is_last_stage:
-                    transition = ("fade", 0.28)
-                elif i < len(scenes) - 1 or config.get("end_card", True):
-                    transition = (transition_styles[i % len(transition_styles)],
-                                  0.5)
-                else:
-                    transition = None
-                sfx_name = None
-                if sfx_on and anim_i == 0 and stage_i == 0 and i > 0:
-                    impact = bool(re.search(r"!|never|breaking|shocker|warning",
-                                            scene["headline"], re.I))
-                    sfx_name = "boom" if impact else "whoosh"
-                elif sfx_on and anim_i == 0 and stage_i == 1:
-                    sfx_name = "pop"
-                elif sfx_on and is_last_anim and stage_i == len(stages) - 1 \
-                        and (scene.get("vote") or scene.get("big_number")):
-                    sfx_name = "ding"
-                items.append({"image": path, "audio": audio_paths[i],
-                              "duration": anim_dur,
-                              "offset": scene_offsets[i] + elapsed,
-                              "transition": transition, "sfx": sfx_name,
-                              "at": timeline})
-                elapsed += anim_dur
-                timeline += anim_dur
+        transition = (transition_styles[i % len(transition_styles)], 0.5) \
+            if (i < len(scenes) - 1 or config.get("end_card", True)) else None
+        extra = transition[1] if transition else 0.0
+        clip = render_animated_scene(
+            scene, i, len(scenes), topic, channel, color, ref, preset,
+            durations[i] + extra, audio_paths[i], scene_offsets[i],
+            work_dir, motion=motion, infographics=infographics,
+            use_nvenc=bool(config.get("use_nvenc")))
+        sfx_name = None
+        if sfx_on and i > 0:
+            impact = bool(re.search(r"!|never|breaking|shocker|warning",
+                                    scene["headline"], re.I))
+            sfx_name = "boom" if impact else "whoosh"
+        items.append({"image": clip, "audio": audio_paths[i],
+                      "duration": durations[i],
+                      "offset": scene_offsets[i],
+                      "transition": transition, "sfx": sfx_name,
+                      "at": timeline})
+        timeline += durations[i]
+        log(f"Scene {i + 1}/{len(scenes)} animated clip tayyar "
+            f"(motion + infographic).")
     if config.get("end_card", True) and not demo:
         path = work_dir / "sting-end.jpg"
         _draw_sting(topic, channel, preset, "end").save(path, quality=88)
@@ -4254,7 +5253,10 @@ def _generate_inner(config, log=print):
 
     # 5) Captions + thumbnails
     srt_path = write_srt(scenes, durations, out_dir / "captions.srt", offsets=caption_offsets)
-    # copy SRT into work dir so the subtitles filter can use a simple name
+    # karaoke ASS burn ke liye; SRT alag file hamesha milti hai
+    ass_path = write_ass(scenes, durations, work_dir / "captions.ass",
+                         offsets=caption_offsets,
+                         caption_style=(custom_profile or {}).get("caption"))
     shutil.copyfile(srt_path, work_dir / "captions.srt")
     watermark = (BASE_DIR / "assets" / "avatar.png") \
         if config.get("avatar_watermark") else None
@@ -4276,17 +5278,17 @@ def _generate_inner(config, log=print):
     # sirf headlines/labels); SRT phir bhi banti hai. Toggle se on ho sakta hai.
     burn = config.get("burn_captions", preset != "politics")
     render_video(scene_images, render_audio, render_durations, work_dir,
-                 video_path, bool(burn), work_dir / "captions.srt",
+                 video_path, bool(burn), ass_path,
                  bool(config.get("use_nvenc")), log,
                  caption_style=CAPTION_STYLES.get(preset, CAPTION_STYLES['general']),
                  audio_offsets=render_offsets,
                  background_music=bool(config.get("background_music")),
-                 zoom=bool(config.get("vfx", True)) and preset in
-                      ("general", "documentary", "finance", "health", "story"),
+                 zoom=False,
                  transitions=render_transitions,
                  sfx_events=sfx_events,
                  sfx_volume=float(config.get("sfx_volume", 0.35)),
-                 vfx=vfx_on, preset=preset)
+                 vfx=vfx_on, preset=preset,
+                 grade_override=(custom_profile or {}).get("grade"))
 
     result = {
         "out_dir": str(out_dir),
