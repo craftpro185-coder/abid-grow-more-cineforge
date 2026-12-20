@@ -1,37 +1,38 @@
 {
   "app": "Abid Grow More CineForge",
-  "version": "3.0.1",
-  "notes": "v3.0.1 BUG FIX: video 5% par rukne wala 'stext' error fix ho gaya hai (document card wali scene). Ab bina kisi key ke har scene ki asal free photo Wikimedia Commons/Openverse se aayegi, AI picture ki free limit khatam ho to bhi video nahi rukegi. Photo credits picture-credits.txt mein milenge. Error aaye to screen par saaf Roman Urdu message aayega, detail job.log mein hogi. Aap ki videos, API keys aur avatar mehfooz rahenge.",
+  "version": "1.0.0",
+  "build": 400,
+  "notes": "v1.0.0 NAYI SHURUAAT (build 400): asal animation har scene mein (kinetic text, animated charts, picture zoom/pan), captions bottom karaoke (center wala masla khatam), har scene mein infographic, laptop par typing karta working avatar, do naye styles Handwritten Whiteboard + Stick Figure Story, Sample Video Style Learning (Advanced mein sample dein, style seekho), pictures ke sources: Flow folder, Pixabay/Pexels stock, free photos, Gemini AI pictures. Purane v3.0.1 se aane ke liye ek dafa MANUAL-INSTALL zip tool folder mein extract karke replace karein; us ke baad auto-update chalega. Videos, keys, avatar mehfooz rahenge.",
   "include_avatar": false,
   "files": [
     {
       "path": "app.py",
-      "sha256": "9dab624f6661b2c328a69cbb54a3ab8ace7206135e3e9f245b4b9e21ce49e7e3",
-      "size": 52147
+      "sha256": "5e35ef895163f0588ff92572b2a1277203c951f774cc3123bc7ff12914b01819",
+      "size": 60527
     },
     {
       "path": "cineforge.py",
-      "sha256": "9b023da8acf59c3790d37d199ab36d02e7b7e4fc1b68d1e5a3dee0b16545ec99",
-      "size": 222006
+      "sha256": "d7301ff2597f704919e4189ccb508cac33ecdce8e61d3029cfed9cfd81174302",
+      "size": 269536
     },
     {
       "path": "updater.py",
-      "sha256": "df64c36d58369a8f71fcae629a20323bcd17f0aa467aadcf82bf2a9f96b8be9e",
-      "size": 19956
+      "sha256": "96cf99f4bf5936880918d198ad33174f4aba4e7937d23556a0ba61d7b8e4f0cb",
+      "size": 21050
     },
     {
       "path": "make_update.py",
-      "sha256": "f671d0bb4e7402843c75da8427eb018be704b11980fb6bfcb1d697700f960687",
-      "size": 4027
+      "sha256": "a67f76fb1c35bcb7452e7319a89e0429b5bf99e92f1e07121c3e21cb139d0ee0",
+      "size": 4231
     },
     {
       "path": "README.md",
-      "sha256": "eeab7ca06b6bfeec4e3d0f676c2ce530b49434552c6e1e17b6c5a40d7338451c",
-      "size": 23275
+      "sha256": "7fbe6241a0996d81c91936f0c27de120607299039ceb6e5078b34ca20ae73486",
+      "size": 25103
     },
     {
       "path": "VERSION",
-      "sha256": "06e3fe4a7a1884d20d81cc7065ca8cfd4c394ec602c4d180ddc39bbd4f7da521",
+      "sha256": "59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03",
       "size": 6
     },
     {
@@ -56,8 +57,8 @@
     },
     {
       "path": ".env.example",
-      "sha256": "a34e9ba510bdf241ece04560c6d6db96d476f468b8433592ad3b60b931dd2e5d",
-      "size": 602
+      "sha256": "01cddc0fec13704d5742b8d440999e17eea332253126c682cd03f9d76e3c844e",
+      "size": 676
     },
     {
       "path": "batch_example.csv",
@@ -73,6 +74,11 @@
       "path": "assets/avatar.png.b64",
       "sha256": "1d3c979b18019d05011112565a583af918217bc416711ee605b5188d73b49403",
       "size": 343550
+    },
+    {
+      "path": "assets/avatar-working.png.b64",
+      "sha256": "23b29cdfcbc138448e7f022d98a8c5193380cba1e3ed721525da8ab99361aaba",
+      "size": 887640
     },
     {
       "path": "assets/characters/politician_left.png.b64",
